@@ -1190,6 +1190,8 @@ test("Guro never contacts a different branch and handles missing bridge", async 
   await expect(fetchButton).toBeDisabled();
   await location.fill("CGV 구로점");
   await fetchButton.click();
+  // The Web Lock is asynchronous. Wait for the bridge timeout to be armed before ticking.
+  await expect(page.getByRole("button", {name:"조회 중…", exact:true})).toBeDisabled();
   await page.clock.fastForward(3100);
   await expect(page.locator(".guro-warning")).toContainText("확장 프로그램");
   expect(saved().items).toHaveLength(1);
