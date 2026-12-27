@@ -9,17 +9,22 @@ import {
   useState,
 } from "react";
 import { DateRangeEditor } from "./DateRangeEditor";
+import { GuroSync, type Link } from "./GuroSync";
+import { setManualFields } from "./guro.mjs";
 import { UpdateCheck } from "./UpdateCheck";
 import {
   newItemDates,
   getScheduleState,
+  isArchived,
   isAppDataLike,
   nextUpdatedAt,
   normalizeAppData,
   sameAppData,
 } from "./schedule.mjs";
 import { buildDisplayPages } from "./display-pages.mjs";
-import { stableGroupItemsByMovie } from "./item-order.mjs";
+import { OrderHandle } from "./OrderHandle";
+import { StockPicker, InventoryGuide, stockLabel, choiceLabel } from "./Stock";
+import { groupItems, paginateGroups, stableGroupItemsByMovie, moveToTarget } from "./item-order.mjs";
 import { DATA_LIMITS, validateAppData, validationReplyMessage } from "./data-validation.mjs";
 
 type GiftStatus =
@@ -29,7 +34,8 @@ type GiftStatus =
   | "soldout"
   | "ready";
 
-type GiftItem = {
+export type GiftItem = {
+  cgv?: Link;
   id: string;
   movie: string;
   format: string;
@@ -50,7 +56,10 @@ type DisplaySettings = {
   rotateNotices: boolean;
 };
 
-type AppData = {
+export type AppData = {
+  guroAuto?: boolean;
+  guroAutoRegister?: boolean;
+  guroIgnored?: string[];
   items: GiftItem[];
   settings: DisplaySettings;
   updatedAt: string;
@@ -100,17 +109,6 @@ function serverDate(value: string) {
   const numeric = Number(value);
   return new Date(Number.isFinite(numeric) ? numeric : value);
 }
-
-const STATUS_META: Record<
-  GiftStatus,
-  { label: string; short: string; className: string }
-> = {
-  available: { label: "제공 중", short: "제공 중", className: "available" },
-  depleting: { label: "소진 중", short: "소진 중", className: "depleting" },
-  low: { label: "소진 임박", short: "소진 임박", className: "low" },
-  soldout: { label: "재고 소진", short: "재고 소진", className: "soldout" },
-  ready: { label: "준비 중", short: "준비 중", className: "ready" },
-};
 
 const SAMPLE_DATA: AppData = {
   items: [
@@ -220,47 +218,6 @@ const SAMPLE_DATA: AppData = {
 
 function cloneSample(): AppData {
   return JSON.parse(JSON.stringify(SAMPLE_DATA)) as AppData;
-}
-
-function normalizeMovieName(movie: string) {
-  return movie.trim();
-}
-
-function groupItems(items: GiftItem[]) {
-  const groups: { movie: string; items: GiftItem[] }[] = [];
-  for (const item of items) {
-    const last = groups[groups.length - 1];
-    if (
-      last &&
-      normalizeMovieName(last.movie) === normalizeMovieName(item.movie)
-    ) {
-      last.items.push(item);
-    } else {
-      groups.push({ movie: item.movie, items: [item] });
-    }
-  }
-  return groups;
-}
-
-function paginateGroups(
-  groups: { movie: string; items: GiftItem[] }[],
-  maxRows = 8,
-) {
-  const pages: typeof groups[] = [];
-  let page: typeof groups = [];
-  let rowCount = 0;
-
-  for (const group of groups) {
-    if (page.length && rowCount + group.items.length > maxRows) {
-      pages.push(page);
-      page = [];
-      rowCount = 0;
-    }
-    page.push(group);
-    rowCount += group.items.length;
-  }
-  if (page.length) pages.push(page);
-  return pages.length ? pages : [[]];
 }
 
 type ViewMode = {
@@ -1125,6 +1082,9 @@ function describeItem(item: GiftItem) {
 /** Plain-language list of what differs between two versions. */
 function describeDifferences(local: AppData, server: AppData) {
   const lines: string[] = [];
+  if (!!local.guroAuto !== !!server.guroAuto || !!local.guroAutoRegister !== !!server.guroAutoRegister ||
+      !sameAppData(local.guroIgnored, server.guroIgnored))
+    lines.push("구로 경품 연동 설정이 다릅니다.");
   for (const key of Object.keys(SETTING_LABELS) as (keyof DisplaySettings)[]) {
     if (!sameAppData(local.settings[key], server.settings[key])) {
       lines.push(`설정이 다름: ${SETTING_LABELS[key]}`);
@@ -1239,7 +1199,8 @@ function AdminScreen({
     return () => window.clearTimeout(timer);
   }, [savedTick]);
   const [expandedDayRow, setExpandedDayRow] = useState<string | null>(null);
-  const [expiryPromptOpen, setExpiryPromptOpen] = useState(false);
+  const [showArchive, setShowArchive] = useState(false);
+  const [cleanup, setCleanup] = useState<{ archive: boolean; ids: Set<string> } | null>(null);
   const [resetPromptOpen, setResetPromptOpen] = useState(false);
   // One-step undo for destructive actions. `restore` re-applies what was
   // removed onto the current state, so edits made in between are kept.
@@ -1262,6 +1223,8 @@ function AdminScreen({
     "opening" | "closing" | null
   >(null);
   const [displayMessage, setDisplayMessage] = useState("");
+  const messageTimer = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(messageTimer.current), []);
   const [monitorStatus, setMonitorStatus] =
     useState<DisplayMonitorStatus | null>(null);
   const [abnormalExit, setAbnormalExit] = useState<{
@@ -1330,9 +1293,25 @@ function AdminScreen({
   const todayItems = data.items.filter(
     (item) => item.visible && getScheduleState(item, now).active,
   );
-  const expiredItems = data.items.filter(
+  const archivedIds = useMemo(() => new Set(
+    data.items.filter(item => isArchived(item, now)).map(item => item.id),
+  ), [data.items, now]);
+  const inArchive = showArchive && archivedIds.size > 0;
+  useEffect(() => {
+    if (!archivedIds.size) setShowArchive(false);
+  }, [archivedIds.size]);
+  const inventoryItems = data.items.filter(item => archivedIds.has(item.id) === inArchive);
+  const expiredItems = inventoryItems.filter(
     (item) => getScheduleState(item, now).reason === "expired",
   );
+
+  // A midnight rollover or a background sync must never add new rows to
+  // an already open deletion confirmation.
+  const confirmedItems = cleanup?.archive === inArchive
+    ? expiredItems.filter(item => cleanup.ids.has(item.id)) : [];
+  useEffect(() => {
+    if (cleanup && confirmedItems.length === 0) setCleanup(null);
+  }, [cleanup, confirmedItems.length]);
 
   useEffect(() => {
     const clock = window.setInterval(() => setNow(new Date()), 30000);
@@ -1406,7 +1385,7 @@ function AdminScreen({
     setData((current) => ({
       ...current,
       updatedAt: nextUpdatedAt(current.updatedAt),
-      items: current.items.map((item) => item.id === id ? { ...item, ...dates } : item),
+      items: current.items.map((item) => item.id === id ? setManualFields(item, dates) : item),
     }));
   };
 
@@ -1419,7 +1398,7 @@ function AdminScreen({
       ...current,
       updatedAt: nextUpdatedAt(current.updatedAt),
       items: current.items.map((item) =>
-        item.id === id ? { ...item, [key]: value } : item,
+        item.id === id ? setManualFields(item, { [key]: value }) : item,
       ),
     }));
   };
@@ -1437,6 +1416,7 @@ function AdminScreen({
 
 
   const addItem = () => {
+    setShowArchive(false);
     const dates = newItemDates();
     const id = `gift-${crypto.randomUUID()}`;
     pendingFocusId.current = id;
@@ -1459,39 +1439,24 @@ function AdminScreen({
     }));
   };
 
-  const moveItem = (id: string, direction: -1 | 1) => {
+  const moveItem = (id: string, target: string) => {
     setData((current) => {
-      const currentIndex = current.items.findIndex((item) => item.id === id);
-      const nextIndex = currentIndex + direction;
-
-      if (
-        currentIndex < 0 ||
-        nextIndex < 0 ||
-        nextIndex >= current.items.length
-      ) {
-        return current;
-      }
-
-      const items = [...current.items];
-      [items[currentIndex], items[nextIndex]] = [
-        items[nextIndex],
-        items[currentIndex],
-      ];
-
-      return {
-        ...current,
-        updatedAt: nextUpdatedAt(current.updatedAt),
-        items,
+      const items = moveToTarget(current.items, id, target);
+      return items === current.items ? current : {
+        ...current, items, updatedAt: nextUpdatedAt(current.updatedAt),
       };
     });
   };
 
   const groupSameMovies = () => {
-    setData((current) => ({
-      ...current,
-      updatedAt: nextUpdatedAt(current.updatedAt),
-      items: stableGroupItemsByMovie(current.items),
-    }));
+    setData((current) => {
+      const grouped = stableGroupItemsByMovie(current.items.filter(i => !archivedIds.has(i.id)));
+      let index = 0;
+      return {
+        ...current, updatedAt: nextUpdatedAt(current.updatedAt),
+        items: current.items.map(i => archivedIds.has(i.id) ? i : grouped[index++]),
+      };
+    });
     showDisplayMessage("같은 영화 항목끼리 모았습니다.");
   };
 
@@ -1519,16 +1484,25 @@ function AdminScreen({
     }));
   };
 
+  const rememberRemoved = (current: AppData, removed: { item: GiftItem }[]) => {
+    const keys = removed.flatMap(({ item }) => item.cgv ? [item.cgv.key] : []);
+    return keys.length ? { guroIgnored: [...new Set([...(current.guroIgnored ?? []), ...keys])].slice(-2000) } : {};
+  };
+
   const restoreItems = (
     current: AppData,
     removed: { item: GiftItem; index: number }[],
   ): AppData => {
     const items = [...current.items];
     for (const { item, index } of removed) {
-      if (items.some((existing) => existing.id === item.id)) continue;
+      if (items.some(existing => existing.id === item.id ||
+        (item.cgv && existing.cgv?.key === item.cgv.key))) continue;
       items.splice(Math.min(index, items.length), 0, item);
     }
-    return { ...current, items };
+    const restored = new Set(removed.map(r => r.item.cgv?.key));
+    return { ...current, items, ...(current.guroIgnored ? {
+      guroIgnored: current.guroIgnored.filter(k => !restored.has(k)),
+    } : {}) };
   };
 
   const removeItem = (id: string) => {
@@ -1538,6 +1512,7 @@ function AdminScreen({
     setData((current) => ({
       ...current,
       updatedAt: nextUpdatedAt(current.updatedAt),
+      ...rememberRemoved(current, removed),
       items: current.items.filter((item) => item.id !== id),
     }));
     offerUndo("항목 1개를 삭제했습니다.", (current) =>
@@ -1546,19 +1521,21 @@ function AdminScreen({
   };
 
   const removeExpiredItems = () => {
-    const expiredIds = new Set(expiredItems.map((item) => item.id));
+    const expiredIds = new Set(confirmedItems.map((item) => item.id));
+    const at = new Date();
     const isRemoved = (item: GiftItem) =>
       expiredIds.has(item.id) &&
-      getScheduleState(item, new Date()).reason === "expired";
+      getScheduleState(item, at).reason === "expired" && isArchived(item, at) === inArchive;
     const removed = data.items
       .map((item, index) => ({ item, index }))
       .filter(({ item }) => isRemoved(item));
     setData((current) => ({
       ...current,
       updatedAt: nextUpdatedAt(current.updatedAt),
+      ...rememberRemoved(current, removed),
       items: current.items.filter((item) => !isRemoved(item)),
     }));
-    setExpiryPromptOpen(false);
+    setCleanup(null);
     if (removed.length) {
       offerUndo(`만료 항목 ${removed.length}개를 삭제했습니다.`, (current) =>
         restoreItems(current, removed),
@@ -1617,7 +1594,8 @@ function AdminScreen({
 
   const showDisplayMessage = (message: string, duration = 3200) => {
     setDisplayMessage(message);
-    window.setTimeout(() => setDisplayMessage(""), duration);
+    window.clearTimeout(messageTimer.current);
+    messageTimer.current = window.setTimeout(() => setDisplayMessage(""), duration);
   };
 
   const requestDisplayController = async (action: "open" | "close") => {
@@ -1700,12 +1678,12 @@ function AdminScreen({
             <h1>경품 안내 화면 관리</h1>
           </div>
         </div>
-        <div className="topbar-actions">
-          {displayMessage && (
-            <span className="display-action-message" role="status">
-              {displayMessage}
-            </span>
-          )}
+        {displayMessage && (
+          <span className="display-action-message" role="status">
+            {displayMessage}
+          </span>
+        )}
+        <div className="topbar-status">
           <span
             className={`save-state ${
               conflict || validationError || saveState === "failed"
@@ -1758,6 +1736,8 @@ function AdminScreen({
               자동 백업 실패
             </span>
           )}
+        </div>
+        <div className="topbar-actions">
           <div className={`monitor-health ${displayHealthClass}`} title={displayHealthHelp}>
             <i />
             <span>
@@ -1839,6 +1819,9 @@ function AdminScreen({
           </div>
         </div>
 
+        <GuroSync data={data} edit={setData} archivedIds={archivedIds} inArchive={inArchive}
+          blocked={!!conflict || !!validationError || saveState !== "saved"} />
+
         <section className="panel">
           <div className="panel-heading">
             <div>
@@ -1911,16 +1894,17 @@ function AdminScreen({
             </div>
             <div className="inventory-heading-actions">
               <button type="button" className="group-movies-button"
-                disabled={!expiredItems.length} onClick={() => setExpiryPromptOpen(true)}>
-                만료 항목 정리 ({expiredItems.length})
+                disabled={!expiredItems.length} onClick={() =>
+                  setCleanup({ archive: inArchive, ids: new Set(expiredItems.map(item => item.id)) })}>
+                {inArchive ? "보관함 비우기" : "만료 항목 정리"} ({expiredItems.length})
               </button>
-              <button
+              {!inArchive && <button
                 type="button"
                 className="group-movies-button"
                 onClick={groupSameMovies}
               >
                 같은 영화 모아 정렬
-              </button>
+              </button>}
               <button className="add-button" onClick={addItem}
                 disabled={data.items.length >= DATA_LIMITS.items}
                 title={data.items.length >= DATA_LIMITS.items ? "경품은 최대 500개까지 저장할 수 있습니다." : undefined}>
@@ -1929,6 +1913,20 @@ function AdminScreen({
             </div>
           </div>
 
+          <div className="inventory-views">
+            <div role="group" aria-label="경품 목록 선택">
+              <button type="button" aria-pressed={!inArchive} onClick={() => setShowArchive(false)}>
+                관리 목록 ({data.items.length - archivedIds.size})
+              </button>
+              <button type="button" aria-pressed={inArchive} disabled={!archivedIds.size} onClick={() => setShowArchive(true)}>
+                보관함 ({archivedIds.size})
+              </button>
+            </div>
+            <span>{inArchive
+              ? "종료일을 오늘 이후로 변경하면 관리 목록으로 돌아옵니다. 노출 설정과 표시 요일은 유지됩니다."
+              : "종료일 다음 날부터 3일간 목록에 남고 4일째에 보관됩니다."}</span>
+          </div>
+          <InventoryGuide />
           <div className="data-table-wrap">
             <table className="admin-table">
               <thead>
@@ -1945,7 +1943,7 @@ function AdminScreen({
                 </tr>
               </thead>
               <tbody>
-                {data.items.map((item, itemIndex) => {
+                {inventoryItems.map((item) => {
                   const scheduleState = getScheduleState(item, now);
                   const effectivelyVisible =
                     item.visible && scheduleState.active;
@@ -1965,28 +1963,9 @@ function AdminScreen({
 
                   return (
                   <Fragment key={item.id}>
-                  <tr className={rowClassName}>
+                  <tr data-gift-id={item.id} className={rowClassName}>
                     <td>
-                      <div className="order-controls">
-                        <button
-                          type="button"
-                          aria-label={`${item.movie} 위로 이동`}
-                          title="위로 이동"
-                          disabled={itemIndex === 0}
-                          onClick={() => moveItem(item.id, -1)}
-                        >
-                          ↑
-                        </button>
-                        <button
-                          type="button"
-                          aria-label={`${item.movie} 아래로 이동`}
-                          title="아래로 이동"
-                          disabled={itemIndex === data.items.length - 1}
-                          onClick={() => moveItem(item.id, 1)}
-                        >
-                          ↓
-                        </button>
-                      </div>
+                      <OrderHandle id={item.id} name={item.movie + " " + item.gift} move={moveItem} />
                     </td>
                     <td>
                       <div className="visibility-cell">
@@ -2014,7 +1993,7 @@ function AdminScreen({
                           <span
                             className={`schedule-badge ${scheduleState.reason}`}
                           >
-                            {scheduleState.label}
+                            {inArchive ? "보관 중" : scheduleState.label}
                           </span>
                         )}
                       </div>
@@ -2042,6 +2021,10 @@ function AdminScreen({
                         className="cell-input cell-textarea"
                         rows={2}
                         value={item.format}
+                        placeholder="전체"
+                        onBlur={(event) => {
+                          if (!event.target.value.trim()) updateItem(item.id, "format", "전체");
+                        }}
                         onChange={(event) =>
                           updateItem(item.id, "format", event.target.value)
                         }
@@ -2064,23 +2047,7 @@ function AdminScreen({
                       />
                     </td>
                     <td>
-                      <select
-                        className={`status-select ${STATUS_META[item.status].className}`}
-                        value={item.status}
-                        onChange={(event) =>
-                          updateItem(
-                            item.id,
-                            "status",
-                            event.target.value as GiftStatus,
-                          )
-                        }
-                      >
-                        {Object.entries(STATUS_META).map(([value, meta]) => (
-                          <option key={value} value={value}>
-                            {meta.label}
-                          </option>
-                        ))}
-                      </select>
+                      <StockPicker item={item} change={(status) => updateItem(item.id, "status", status)} />
                     </td>
                     <td>
                       <DateRangeEditor dates={item} movie={item.movie}
@@ -2287,7 +2254,7 @@ function AdminScreen({
         </div>
       </section>
 
-      {expiryPromptOpen && expiredItems.length > 0 && (
+      {confirmedItems.length > 0 && (
         <div className="modal-backdrop">
           <section
             className="expiry-modal"
@@ -2298,14 +2265,14 @@ function AdminScreen({
             <div className="modal-alert-icon">!</div>
             <p className="section-kicker">EXPIRED ITEMS</p>
             <h2 id="expiry-modal-title">
-              유효 기간이 지난 항목이 {expiredItems.length}개 있습니다
+              {inArchive ? "보관함에서 삭제할 항목이" : "유효 기간이 지난 항목이"} {confirmedItems.length}개 있습니다
             </h2>
             <p className="modal-description">
-              만료된 항목은 전시 화면에서만 제외되며 목록에 보관됩니다.
-              아래 항목을 관리 목록에서도 삭제할까요?
+              {inArchive ? "보관된 경품을 모두 삭제할까요?" : "보관함으로 이동하기 전에 아래 경품을 삭제할까요?"}
+              삭제한 연동 경품은 자동 등록에서도 제외됩니다.
             </p>
             <ul>
-              {expiredItems.slice(0, 5).map((item) => (
+              {confirmedItems.slice(0, 5).map((item) => (
                 <li key={item.id}>
                   <strong>{item.movie}</strong>
                   <span>{item.gift}</span>
@@ -2313,20 +2280,20 @@ function AdminScreen({
                 </li>
               ))}
             </ul>
-            {expiredItems.length > 5 && (
+            {confirmedItems.length > 5 && (
               <p className="modal-more">
-                외 {expiredItems.length - 5}개 항목
+                외 {confirmedItems.length - 5}개 항목
               </p>
             )}
             <div className="modal-actions">
               <button
                 className="modal-cancel"
-                onClick={() => setExpiryPromptOpen(false)}
+                onClick={() => setCleanup(null)}
               >
                 나중에
               </button>
               <button className="modal-confirm" onClick={removeExpiredItems}>
-                만료 항목 삭제
+                {inArchive ? "보관 항목 삭제" : "만료 항목 삭제"}
               </button>
             </div>
           </section>
@@ -2675,17 +2642,18 @@ function DisplayScreen({ data }: { data: AppData }) {
                         </th>
                       )}
                       <td>
-                        <span className="display-cell-text">{item.format}</span>
+                        <span className="display-cell-text">{item.format.trim() || "전체"}</span>
                       </td>
                       <td>
                         <span className="display-cell-text">{item.gift}</span>
                       </td>
                       <td>
                         <span
-                          className={`display-status ${STATUS_META[item.status].className}`}
+                          title={choiceLabel[item.status]}
+                          className={`display-status ${item.status}`}
                         >
-                          <i />
-                          {STATUS_META[item.status].short}
+                          <i aria-hidden="true" />
+                          {stockLabel[item.status]}
                         </span>
                       </td>
                     </tr>

@@ -113,9 +113,11 @@ select {
   position: sticky;
   z-index: 10;
   top: 0;
-  display: flex;
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  column-gap: 16px;
   align-items: center;
-  justify-content: space-between;
+  white-space: nowrap;
   min-height: 92px;
   padding: 0 46px;
   border-bottom: 1px solid rgba(0, 0, 0, 0.08);
@@ -160,6 +162,24 @@ select {
   letter-spacing: -0.05em;
 }
 
+/* Keep save and backup feedback separate from the display controls. */
+.topbar-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  width: 160px;
+  gap: 4px 6px;
+}
+.topbar-status .save-state {
+  width: 100%;
+  justify-content: flex-end;
+}
+.topbar-status :is(.resolve-conflict-button, .backup-warning) {
+  padding: 4px 6px;
+  font-size: 11px;
+  line-height: 16px;
+}
 .topbar-actions {
   display: flex;
   align-items: center;
@@ -168,7 +188,7 @@ select {
 
 .monitor-health {
   display: flex;
-  min-width: 116px;
+  width: 158px;
   align-items: center;
   gap: 8px;
   padding: 7px 10px;
@@ -265,8 +285,12 @@ select {
   font-weight: 800;
 }
 
+.topbar-actions > * {
+  flex: none;
+}
 .display-button {
-  padding: 13px 19px;
+  width: 148px;
+  padding: 13px 16px;
 }
 
 .monitor-button,
@@ -294,14 +318,28 @@ select {
   color: #ff5a5f;
 }
 
+/* Transient messages wrap below the sticky bar without reflowing the page. */
 .display-action-message {
-  max-width: 230px;
-  overflow: hidden;
-  color: #5f5f5f;
-  font-size: 12px;
+  position: absolute;
+  top: calc(100% + 8px);
+  left: 50%;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: min(540px, calc(100% - 24px));
+  padding: 11px 16px;
+  border: 1px solid #e5e0dc;
+  border-radius: 10px;
+  background: #fff;
+  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.16);
+  color: #373737;
+  font-size: 13px;
   font-weight: 700;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  line-height: 1.55;
+  text-align: center;
+  white-space: normal;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+  pointer-events: none;
 }
 
 .admin-content {
@@ -536,6 +574,35 @@ select {
   color: #222;
 }
 
+.inventory-views {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 18px;
+  padding: 14px 24px 0;
+  font-size: 13px;
+  color: #62605d;
+}
+.inventory-views > div {
+  display: flex;
+  gap: 3px;
+  padding: 3px;
+  border-radius: 10px;
+  background: #f2f1ef;
+}
+.inventory-views button {
+  padding: 7px 14px;
+  border-radius: 8px;
+  font-weight: 800;
+}
+.inventory-views button[aria-pressed="true"] {
+  background: #fff;
+  color: var(--ink);
+  box-shadow: 0 1px 4px #0002;
+}
+.inventory-views button:disabled { color: #888; cursor: default; }
+.inventory-views button:enabled:hover { color: var(--red-deep); }
+
 .data-table-wrap {
   overflow-x: auto;
 }
@@ -580,7 +647,7 @@ select {
 }
 
 .admin-table th:nth-child(6) {
-  width: 118px;
+  width: 164px;
 }
 
 .admin-table th:nth-child(7) {
@@ -615,36 +682,25 @@ select {
   margin: 0 auto;
 }
 
-.order-controls {
+.order-handle {
   display: inline-grid;
-  grid-template-columns: repeat(2, 24px);
-  gap: 3px;
-}
-
-.order-controls button {
-  display: grid;
-  width: 24px;
-  height: 27px;
-  padding: 0;
   place-items: center;
-  border: 1px solid #dedbd6;
-  border-radius: 6px;
-  background: #fff;
-  color: #666;
-  font-size: 13px;
-  font-weight: 900;
+  width: 36px;
+  height: 42px;
+  color: #88909b;
+  border-radius: 8px;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
 }
-
-.order-controls button:hover:not(:disabled) {
-  border-color: #aaa49c;
-  background: #f6f4f1;
-  color: #222;
+.order-handle:hover, .order-handle:focus-visible, .drag-source .order-handle {
+  color: var(--blue);
+  background: #e7f1ff;
 }
-
-.order-controls button:disabled {
-  cursor: default;
-  opacity: 0.28;
-}
+.admin-table.reordering, .reordering .order-handle { cursor: grabbing; user-select: none; }
+.admin-table .drag-source td { background: #eef5ff; }
+.admin-table .drop-before td { box-shadow: inset 0 3px var(--blue); }
+.admin-table .drop-after td { box-shadow: inset 0 -3px var(--blue); }
 
 .muted-row td {
   opacity: 0.42;
@@ -791,38 +847,47 @@ select {
   font-weight: 800;
 }
 
-.status-select {
-  appearance: none;
-  padding: 0 28px 0 11px;
-  background-position: right 9px center;
-  background-repeat: no-repeat;
+.stock-cell {
+  display: grid;
+  grid-template-columns: 44px 1fr;
+  align-items: center;
+  gap: 6px;
+}
+.stock-picker { grid-column: 2; min-width: 0; }
+.stock-picker .status-select {
+  padding: 0 10px;
   font-size: 13px;
   font-weight: 900;
+  white-space: nowrap;
 }
-
-.status-select.available {
-  background-color: #edf5ff;
-  color: var(--blue);
-}
-
-.status-select.low {
-  background-color: #fff0f0;
-  color: var(--red);
-}
-
-.status-select.depleting {
-  background-color: #fff1e4;
-  color: #d65a00;
-}
-
-.status-select.soldout {
-  background-color: #f0f0f0;
-  color: #555;
-}
-
-.status-select.ready {
-  background-color: #f2effc;
-  color: var(--violet);
+.stock-picker .status-select:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+.stock-picker .status-select:hover { box-shadow: inset 0 0 0 1px currentColor; }
+.stock-picker .available { background: #edf5ff; color: var(--blue); }
+.stock-picker .low { background: #fff0f0; color: var(--red-deep); }
+.stock-picker .depleting { background: #fff1e4; color: #d65a00; }
+.stock-picker .soldout { background: #f0f0f0; color: #555; }
+.stock-picker .ready { background: #f2effc; color: var(--violet); }
+@supports (appearance: base-select) {
+  .status-select, .status-select::picker(select) { appearance: base-select; }
+  .status-select { align-items: center; justify-content: space-between; }
+  .status-select::picker(select) {
+    border-radius: 10px;
+    border: 1px solid #e3e4e7;
+    box-shadow: 0 6px 20px #141a281f;
+    padding: 4px;
+    margin-block: 3px;
+    background: white;
+  }
+  .status-select option {
+    justify-content: center;
+    padding: 10px 12px;
+    border-radius: 6px;
+    font-size: 13px;
+    font-weight: 900;
+  }
+  .status-select option + option { margin-top: 3px; }
+  .status-select option::checkmark { display: none; }
+  .status-select option:is(:hover, :focus-visible) { outline: 1px solid currentColor; outline-offset: -2px; }
 }
 
 .date-range {
@@ -1729,10 +1794,32 @@ body.display-mode {
   background: var(--red);
 }
 
+@media (max-width: 1100px) {
+  .admin-topbar {
+    padding: 0 18px;
+    min-height: 76px;
+    column-gap: 10px;
+  }
+  .brand-lockup { gap: 8px; }
+  .brand-lockup h1 { font-size: 17px; }
+  .brand-lockup .eyebrow { font-size: 9px; }
+  .topbar-actions { gap: 6px; }
+  .topbar-actions button { padding: 11px 12px; font-size: 13px; }
+  .display-button { width: 130px; }
+  .monitor-health { width: 112px; padding: 10px 8px; }
+  .monitor-health small { display: none; }
+}
+
 @media (max-width: 900px) {
   .admin-topbar {
-    padding: 0 20px;
+    grid-template-columns: 1fr auto;
+    grid-template-rows: 52px 44px;
+    row-gap: 5px;
+    padding: 4px 14px 9px;
   }
+  .topbar-actions { grid-column: 1 / -1; }
+  .monitor-health { margin-right: auto; }
+  .brand-lockup .eyebrow { display: none; }
 
   .admin-content {
     width: calc(100% - 28px);
@@ -1747,22 +1834,6 @@ body.display-mode {
 
   .settings-grid {
     grid-template-columns: 1fr 1fr;
-  }
-
-  .save-state {
-    display: none;
-  }
-
-  .monitor-health small {
-    display: none;
-  }
-
-  .monitor-health {
-    min-width: auto;
-  }
-
-  .display-action-message {
-    display: none;
   }
 
   .panel-heading {
@@ -1793,35 +1864,6 @@ body.display-mode {
     flex-direction: column;
   }
 
-  .brand-lockup .eyebrow {
-    display: none;
-  }
-
-  .brand-lockup h1 {
-    font-size: 16px;
-  }
-
-  .mini-logo {
-    width: 48px;
-    height: 40px;
-    font-size: 19px;
-  }
-
-  .display-button,
-  .monitor-button,
-  .stop-display-button {
-    padding: 11px 12px;
-    font-size: 12px;
-  }
-
-  .monitor-button {
-    display: none;
-  }
-
-  .monitor-health {
-    display: none;
-  }
-
   .summary-grid {
     width: 100%;
     grid-template-columns: repeat(3, 1fr);
@@ -1830,6 +1872,25 @@ body.display-mode {
   .settings-grid {
     grid-template-columns: 1fr;
   }
+}
+
+@media (max-width: 500px) {
+  .admin-topbar { padding-inline: 9px; column-gap: 4px; }
+  .brand-lockup { gap: 5px; }
+  .brand-lockup h1 { font-size: 14px; }
+  .mini-logo { width: 36px; height: 36px; }
+  .mini-logo .brand-source-image { width: 36px; inset: 0; }
+  .topbar-status { width: 146px; gap: 3px; }
+  .topbar-status .save-state { font-size: 12px; }
+  .topbar-status :is(.resolve-conflict-button, .backup-warning) { padding-inline: 4px; }
+  .monitor-health { display: none; }
+  .topbar-actions {
+    display: grid;
+    grid-template-columns: 1fr 0.85fr 1.2fr;
+    gap: 5px;
+  }
+  .topbar-actions button { width: 100%; padding: 10px 2px; font-size: 12px; }
+  .display-button span { margin-right: 3px; }
 }
 
 /* Save failures must stay visible at every window width. */

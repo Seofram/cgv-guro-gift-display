@@ -17,7 +17,7 @@ test("uses a PowerShell server without unsigned executables or Node", async () =
     ]);
 
   const packageJson = JSON.parse(packageSource);
-  assert.equal(packageJson.version, "1.5.1");
+  assert.equal(packageJson.version, "1.7.0");
   const lock = JSON.parse(await readFile(new URL("../package-lock.json", import.meta.url), "utf8"));
   assert.equal(lock.version, packageJson.version);
   assert.equal(lock.packages[""].version, packageJson.version);
@@ -64,6 +64,11 @@ test("uses a PowerShell server without unsigned executables or Node", async () =
   assert.doesNotMatch(launcher, /node|npm|bootstrap/i);
   assert.doesNotMatch(launcher, /(?<!\r)\n/);
 
+  assert.ok(html.includes('href="/favicon.ico"'));
+  const icon = await readFile(new URL("../server-dist/favicon.ico", import.meta.url));
+  assert.equal(icon.readUInt16LE(2), 1);
+  assert.ok(icon.readUInt16LE(4) >= 4);
+  assert.ok(workflow.includes("scripts/app-icon.ps1"));
   assert.match(html, /<html lang="ko">/i);
   assert.doesNotMatch(workflow, /cargo build|cgv-gift-server\.exe/);
   assert.match(workflow, /\$limit = 10MB/);

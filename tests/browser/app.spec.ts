@@ -44,12 +44,12 @@ test("date drafts survive keyboard editing and Tab; range commits on leaving bot
   // Native date controls expose several keyboard segments before leaving the input.
   for (let index = 0; index < 4 && !(await end.evaluate((el) => el === document.activeElement)); index++) await page.keyboard.press("Tab");
   await expect(end).toBeFocused();
-  await end.fill("2020-09-08");
+  await end.fill("2026-09-19");
   expect(saved().items[0].endDate).toBe("2026-09-30");
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await page.getByRole("heading", { name: "경품 데이터" }).click();
   await expect(page.locator(".schedule-badge.expired")).toHaveText("만료 · 미노출");
-  expect(saved().items[0].endDate).toBe("2020-09-08");
+  expect(saved().items[0].endDate).toBe("2026-09-19");
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await page.getByRole("button", { name: "만료 항목 정리 (1)" }).click();
   await expect(page.getByRole("dialog")).toBeVisible();
@@ -99,7 +99,24 @@ test("manual ordering, stable trimmed grouping, cursor and responsive day-picker
   const data = fixture();
   data.items = [item("a", " A "), item("b", "B"), item("c", "A"), item("d", " B ")];
   const saved = await boot(page, data);
-  await page.getByRole("button", { name: "B 위로 이동", exact: true }).first().click();
+  const handles = page.locator(".order-handle");
+  await handles.first().scrollIntoViewIfNeeded();
+  const start = (await handles.first().boundingBox())!;
+  const end = (await handles.nth(1).boundingBox())!;
+  await page.mouse.move(start.x + 12, start.y + 12);
+  await page.mouse.down();
+  await page.mouse.move(end.x + 12, end.y + 12);
+  await expect(page.locator(".drop-after")).toHaveCount(1);
+  await page.keyboard.press("Escape");
+  await page.mouse.up();
+  await expect(page.locator(".drop-after")).toHaveCount(0);
+  expect(saved().items[0].id).toBe("a");
+  await handles.nth(1).dragTo(handles.first());
+  await expect.poll(() => saved().items.map(row => row.id)).toEqual(["b", "a", "c", "d"]);
+  await handles.first().press("ArrowDown");
+  await expect.poll(() => saved().items[0].id).toBe("a");
+  await handles.nth(1).press("ArrowUp");
+  await expect.poll(() => saved().items[0].id).toBe("b");
   expect(saved().items.map((value) => value.id)).toEqual(["b", "a", "c", "d"]);
   await page.getByRole("button", { name: "같은 영화 모아 정렬" }).click();
   expect(saved().items.map((value) => value.id)).toEqual(["b", "d", "a", "c"]);
@@ -205,6 +222,7 @@ test("sync clamps page count and changing cadence cleans up the old timer", asyn
 });
 
 test("legacy localStorage fallback and active drafts survive unrelated synchronization", async ({ page }) => {
+  await installClock(page);
   const data = fixture();
   delete (data.settings as Partial<typeof data.settings>).rotateNotices;
   await page.addInitScript(({ data, key }) => localStorage.setItem(key, JSON.stringify(data)), { data, key: STORAGE_KEY });
@@ -238,8 +256,8 @@ test("legacy localStorage fallback and active drafts survive unrelated synchroni
 });
 
 for (const [response, status] of [
-  [{ tag_name: "v1.6.0" }, "업데이트 가능 · v1.6.0"],
-  [{ tag_name: "v1.5.1" }, "최신 버전입니다"],
+  [{ tag_name: "v1.8.0" }, "업데이트 가능 · v1.8.0"],
+  [{ tag_name: "v1.7.0" }, "최신 버전입니다"],
   [{ tag_name: "v1.5.0" }, "최신 버전입니다"],
   [{}, null],
   [null, null],
@@ -251,12 +269,12 @@ for (const [response, status] of [
       return response === null ? route.abort() : route.fulfill({ json: response });
     });
     await boot(page);
-    await expect(page.locator(".update-check")).toContainText("현재 버전 1.5.1");
+    await expect(page.locator(".update-check")).toContainText("현재 버전 1.7.0");
     const retry = page.getByRole("button", { name: "업데이트 확인", exact: true });
     await expect(retry).toBeEnabled();
     expect(checks).toBe(1);
     if (status) await expect(page.locator(".update-check")).toContainText(status);
-    else await expect(page.locator(".update-check")).toHaveText("현재 버전 1.5.1업데이트 확인");
+    else await expect(page.locator(".update-check")).toHaveText("현재 버전 1.7.0업데이트 확인");
     await page.getByRole("button", { name: "+ 항목 추가", exact: true }).click();
     await expect(page.locator(".movie-input")).toHaveCount(2);
     expect(checks).toBe(1);
@@ -271,14 +289,14 @@ test("automatic failure is silent and manual refresh discovers a release", async
   await page.route("https://api.github.com/**", (route) => {
     checks++;
     return checks === 1 ? route.fulfill({ status: 429, json: {} }) :
-      route.fulfill({ json: { tag_name: "v1.6.0" } });
+      route.fulfill({ json: { tag_name: "v1.8.0" } });
   });
   await boot(page);
   const retry = page.getByRole("button", { name: "업데이트 확인", exact: true });
   await expect(retry).toBeEnabled();
-  await expect(page.locator(".update-check")).toHaveText("현재 버전 1.5.1업데이트 확인");
+  await expect(page.locator(".update-check")).toHaveText("현재 버전 1.7.0업데이트 확인");
   await retry.click();
-  await expect(page.locator(".update-check")).toContainText("업데이트 가능 · v1.6.0");
+  await expect(page.locator(".update-check")).toContainText("업데이트 가능 · v1.8.0");
   expect(checks).toBe(2);
 });
 
@@ -290,7 +308,7 @@ test("pending startup check does not block inventory and times out silently", as
   await expect(page.locator(".movie-input")).toHaveCount(2);
   await page.clock.fastForward(3500);
   await expect(page.getByRole("button", { name: "업데이트 확인", exact: true })).toBeEnabled();
-  await expect(page.locator(".update-check")).toHaveText("현재 버전 1.5.1업데이트 확인");
+  await expect(page.locator(".update-check")).toHaveText("현재 버전 1.7.0업데이트 확인");
 });
 
 test("display startup never checks releases", async ({ page }) => {
@@ -790,19 +808,30 @@ test("display polling never overlaps and rejects stale sold-out inventory within
   let block = false;
   await page.route("**/data", (route) => {
     reads++;
+    if (instance === "reset") return route.fulfill({ status: 404,
+      json: { ok: false, revision: 0, reset: true, instance } });
     if (block) { held = route; return; }
     return route.fulfill({ json: { ok: true, data, revision, instance } });
   });
   await page.goto("/?view=display"); await appReady(page);
   await expect.poll(() => reads).toBeGreaterThanOrEqual(2);
+  // The route counter advances before the browser consumes its reply.
+  // Advance simulated time until the next non-overlapping poll actually starts.
+  const nextPoll = async () => {
+    const previous = reads;
+    await expect.poll(async () => {
+      await page.clock.fastForward(1000);
+      return reads;
+    }).toBeGreaterThan(previous);
+  };
   revision = 12; data = fixture(); data.items[0].status = "soldout";
-  await page.clock.fastForward(1000);
+  await nextPoll();
   await expect(page.locator(".display-table")).toContainText("재고 소진");
   revision = 11; data = fixture();
-  await page.clock.fastForward(1000);
+  await nextPoll();
   await expect(page.locator(".display-table")).toContainText("재고 소진");
   block = true;
-  await page.clock.fastForward(1000);
+  await nextPoll();
   await expect.poll(() => held !== null).toBe(true);
   const before = reads;
   await page.clock.fastForward(3000);
@@ -812,11 +841,10 @@ test("display polling never overlaps and rejects stale sold-out inventory within
   // A new server process may deliberately serve a restored older backup.
   block = false; instance = "restored"; revision = 5;
   data.items[0].movie = "복원한 영화";
-  await page.clock.fastForward(1000);
+  await nextPoll();
   await expect(page.locator(".display-table")).toContainText("복원한 영화");
-  await page.route("**/data", (route) => route.fulfill({ status: 404,
-    json: { ok: false, revision: 0, reset: true, instance: "reset" } }));
-  await page.clock.fastForward(1000);
+  instance = "reset";
+  await nextPoll();
   await expect(page.locator(".empty-display")).toBeVisible();
 });
 
@@ -1045,4 +1073,387 @@ test("rotating notices wrap between words and use the width of the panel", async
   expect(lines).toHaveLength(6);
   for (const index of [0, 2, 4]) expect(lines[index].width).toBeGreaterThan(lines[index].available * 0.8);
   expect(lines.map((line) => line.text).join("")).toBe(notices.join(""));
+});
+
+// Exercise the same admin bridge contract without contacting CGV in CI.
+async function fakeCatalog(page: Page) {
+  await page.addInitScript(() => {
+    const w = window as any;
+    w.lookupCount = 0;
+    w.remoteStatus = "available";
+    document.addEventListener("guro:request", (event) => {
+      w.lookupCount++;
+      const response = w.remoteStatus === "403" ? { kind: "error", reason: "http-403" } : {
+        kind: "result", calls: 3, skipped: 0, rows: [{
+          key: "0010:123:345", latest: {
+            movie: "새 영화 A", format: "SCREENX", gift: "포스터", status: w.remoteStatus,
+            startDate: "2026-09-01", endDate: w.remoteEnd || "2026-09-30",
+          },
+        }],
+      };
+      document.dispatchEvent(new CustomEvent("guro:" + (event as CustomEvent).detail,
+        { detail: JSON.stringify(response) }));
+    });
+  });
+}
+test("Guro approval, field locks, release, deletion and display", async ({ page }) => {
+  await fakeCatalog(page);
+  const saved = await boot(page);
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  await button("지금 조회").click();
+  await expect(page.locator(".guro-body")).toContainText("새 영화 A");
+  expect(saved().items).toHaveLength(1);
+  await page.screenshot({ path: "test-results/guro.png", fullPage:true });
+  await button("등록").click();
+  await expect(page.locator(".movie-input")).toHaveCount(2);
+  await expect(page.locator(".guro-tag .auto")).toHaveCount(1);
+  await page.locator(".gift-input").last().fill("변경한 상품");
+  await expect(page.locator(".guro-tag .partial")).toHaveCount(1);
+  await page.locator(".status-select").last().selectOption("soldout");
+  await page.evaluate(() => { (window as any).remoteStatus = "depleting"; });
+  await button("지금 조회").click();
+  await expect(page.locator(".guro-body")).toContainText("CGV 제공 중 (주황)");
+  await expect(page.locator(".status-select").last()).toHaveValue("soldout");
+  await expect(page.locator(".guro-tag .locked")).toHaveCount(1);
+  await expect(page.locator(".guro-tag .partial")).toHaveCount(1);
+  await expect(page.locator(".guro-tag")).toHaveAttribute("title", /경품명/);
+  await button("재고 자동 복귀").click();
+  await expect(page.locator(".guro-tag .locked")).toHaveCount(0);
+  await expect(page.locator(".guro-tag .partial")).toHaveCount(1);
+  await expect(page.locator(".guro-tag .auto")).toHaveCount(1);
+  await expect(page.locator(".status-select").last()).toHaveValue("depleting");
+  await expect(page.locator(".gift-input").last()).toHaveValue("변경한 상품");
+  await expect.poll(() => saved().items.at(-1)?.status).toBe("depleting");
+  await page.goto("/?view=display");
+  await expect(page.locator(".display-canvas")).toContainText("변경한 상품");
+  await expect(page.locator(".display-status.depleting")).toHaveText("제공 중");
+  await expect(page.locator("#guro-panel")).toHaveCount(0);
+  await page.goto("/");
+  await button("새 영화 A 삭제").click();
+  await button("지금 조회").click();
+  await expect(page.locator(".movie-input")).toHaveCount(1);
+  await expect(button("등록")).toHaveCount(0);
+  await button("제외한 1건 다시 보기").click();
+  await expect(button("등록")).toBeVisible();
+});
+test("Guro polls only on opt-in and pauses after 403", async ({ page }) => {
+  await fakeCatalog(page);
+  await boot(page);
+  const calls = () => page.evaluate(() => (window as any).lookupCount);
+  expect(await calls()).toBe(0);
+  await page.getByLabel("10분 자동 연동").check();
+  await expect(page.getByRole("button",{name:"지금 조회"})).toBeEnabled();
+  await page.clock.fastForward(1000);
+  await expect.poll(calls).toBe(1);
+  await page.clock.fastForward(598000);
+  expect(await calls()).toBe(1);
+  await page.evaluate(()=>{ (window as any).remoteStatus="403"; });
+  await page.clock.fastForward(7000);
+  await expect(page.locator(".guro-warning")).toContainText("403");
+  await page.clock.fastForward(610000);
+  expect(await calls()).toBe(2);
+  await page.evaluate(()=>{ (window as any).remoteStatus="available"; });
+  await page.getByRole("button",{name:"지금 조회"}).click();
+  await expect(page.locator(".guro-warning")).toHaveCount(0);
+  expect(await calls()).toBe(3);
+});
+
+test("Guro links an existing row, preserves manual differences and can detach", async ({ page }) => {
+  await fakeCatalog(page);
+  const saved = await boot(page);
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  await page.locator(".status-select").selectOption("soldout");
+  await button("지금 조회").click();
+  await page.getByLabel("새 영화 A 연결 대상").selectOption("0");
+  await button("연결").click();
+  await expect(page.locator(".movie-input")).toHaveValue("영화 0");
+  await expect(page.locator(".status-select")).toHaveValue("soldout");
+  await button("재고 자동 복귀").click();
+  await expect(page.locator(".status-select")).toHaveValue("available");
+  await button("현재 재고 고정").click();
+  await page.evaluate(() => { (window as any).remoteStatus = "soldout"; });
+  await button("지금 조회").click();
+  await expect(page.locator(".guro-body")).toContainText("CGV 재고 소진");
+  await expect(page.locator(".status-select")).toHaveValue("available");
+  await button("연결 해제").click();
+  await expect(page.locator(".guro-tag")).toHaveCount(0);
+  await expect.poll(() => Object.hasOwn(saved().items[0], "cgv")).toBe(false);
+  expect(saved().items[0].id).toBe("0");
+  expect(saved().items[0].gift).toBe("경품 0");
+});
+
+test("Guro never contacts a different branch and handles missing bridge", async ({ page }) => {
+  const saved = await boot(page);
+  const location = page.getByLabel("지점명", {exact:true});
+  const fetchButton = page.getByRole("button",{name:"지금 조회",exact:true});
+  await location.fill("강남");
+  await expect(fetchButton).toBeDisabled();
+  await location.fill("CGV 구로점");
+  await fetchButton.click();
+  await page.clock.fastForward(3100);
+  await expect(page.locator(".guro-warning")).toContainText("확장 프로그램");
+  expect(saved().items).toHaveLength(1);
+  await expect(page.locator(".movie-input")).toBeEditable();
+});
+
+test("inventory defaults, sync icons, four stock colours and merged display titles", async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 1080 });
+  const data = fixture(6, false, ["경품은 관람 당일 매표소에서 수령해 주세요."]);
+  const titles = ["듄-파트 3", "어벤져스-둠스데이", "듄-파트3", "어벤져스-둠스데이", "인사이드 르윈", "완벽한 초대"];
+  const gifts = ["TTT", "SCREENX 포스터", "2주차 메인 포스터", "TTT", "TTT", "TTT"];
+  data.items = data.items.map((row, i) => {
+    const latest = { movie: titles[i], gift: gifts[i], format: i === 1 ? "SCREENX" : " ",
+      status: ["available","low","depleting","soldout","available","soldout"][i],
+      startDate: row.startDate, endDate: row.endDate };
+    return { ...row, ...latest, cgv: { key: "0010:1:" + i, latest, locks: i === 1 ? ["status"] : i === 4 ? ["gift"] : i === 5 ? ["format","status"] : [] } };
+  });
+  await boot(page, data);
+  const format = page.locator(".admin-table tbody tr").first().locator("td").nth(3).locator("textarea");
+  await expect(format).toHaveValue("전체");
+  await expect(page.locator(".stock-picker").first().locator("option")).toHaveCount(4);
+  await expect(page.locator(".guro-tag .locked")).toHaveCount(2);
+  await expect(page.locator(".guro-tag .partial")).toHaveCount(2);
+  await expect(page.locator(".stock-picker i")).toHaveCount(0);
+  const picker = page.locator(".status-select").first();
+  await expect(picker.locator("option")).toHaveText(["제공 중","제공 중","소진 임박","재고 소진"]);
+  await expect(picker.locator(".depleting")).toHaveCSS("color", "rgb(214, 90, 0)");
+  await page.evaluate(() => document.fonts.ready);
+  await page.locator(".data-panel").screenshot({ path: "test-results/stock-admin.png" });
+  await page.locator(".data-panel").scrollIntoViewIfNeeded();
+  await picker.click();
+  await page.screenshot({ path: "test-results/stock-dropdown.png" });
+  await page.keyboard.press("Escape");
+  await format.fill("   ");
+  await format.blur();
+  await expect(format).toHaveValue("전체");
+  await page.locator(".guro-tag").last().click();
+  await expect(page.locator(".guro-selected")).toContainText("재고 수동 고정 · 추가 고정 항목 포맷");
+  await expect(page.locator(".guro-body")).toBeVisible();
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.goto("/?view=display");
+  const rows = page.locator(".display-table tbody tr");
+  await expect(rows).toHaveCount(6);
+  await expect(rows.locator("th")).toHaveCount(4);
+  await expect(rows.first().locator("th")).toHaveAttribute("rowspan", "2");
+  await expect(rows.nth(1)).toContainText("2주차 메인 포스터");
+  await expect(rows.nth(1)).toContainText("전체");
+  await expect(rows.nth(2)).toContainText("SCREENX");
+  await expect(page.locator(".display-status")).toHaveText(["제공 중","제공 중","소진 임박","재고 소진","제공 중","재고 소진"]);
+  const colors = await page.locator(".display-status i").evaluateAll(nodes => nodes.map(n => getComputedStyle(n).backgroundColor));
+  expect(new Set(colors).size).toBe(4);
+  expect(colors[1]).toBe("rgb(239, 109, 32)");
+  await page.screenshot({ path: "test-results/stock-display.png" });
+});
+
+test("top bar geometry stays stable during messages, backup failures and save conflicts", async ({page}) => {
+  const server = await controller(page);
+  let warning = false;
+  await page.route("**/display/status", route => route.fulfill({json:{
+    controller:true, running:warning, responding:true, data:{ stale:warning },
+    backup:{ok:!warning, error:warning ? {message:"백업 실패"} : null}
+  }}));
+  const message = "전시 서버가 응답하지 않습니다. 로컬 서버 연결과 보조 모니터 상태를 확인한 후 다시 시도하세요.";
+  await page.route("**/display/close", route => route.fulfill({status:500,json:{ok:false,message}}));
+  await page.goto("/");
+  await appReady(page);
+  await page.evaluate(() => document.fonts.ready);
+  const geometry = async (width: number) => {
+    await page.setViewportSize({width, height: 720});
+    return page.locator(".admin-topbar").evaluate(bar => {
+      const rect = (el: Element) => {
+        const {x,y,width,height} = el.getBoundingClientRect();
+        return [x,y,width,height];
+      };
+      return {
+        header: rect(bar),
+        controls: [...bar.querySelectorAll(".monitor-button,.stop-display-button,.display-button")].map(rect)
+      };
+    });
+  };
+  const widths = [1366, 1101, 1100, 1024, 960, 901, 900, 861, 800, 768, 621, 620, 501, 500, 480, 390, 320];
+  const baseline = new Map<number, Awaited<ReturnType<typeof geometry>>>();
+  for (const width of widths) baseline.set(width, await geometry(width));
+  await geometry(1024);
+  await page.locator(".stop-display-button").click();
+  const alert = page.locator(".display-action-message");
+  await expect(alert).toContainText(message);
+  await page.screenshot({path:"test-results/topbar-small.png",clip:{x:0,y:0,width:1024,height:255}});
+  for (const width of widths) {
+    expect(await geometry(width), "message at " + width).toEqual(baseline.get(width));
+    await expect(alert).toBeVisible();
+    expect(await alert.evaluate(el => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().right <= innerWidth)).toBe(true);
+  }
+  await geometry(1024);
+  await page.clock.fastForward(1000);
+  await page.locator(".stop-display-button").click();
+  warning = true;
+  await page.clock.fastForward(7100);
+  await expect(alert).toBeVisible();
+  await expect(page.locator(".backup-warning")).toBeVisible();
+  server.saveElsewhere(data => { data.settings.title = "변경됨"; });
+  await title(page).fill("경품 안내 수정");
+  await page.getByRole("button", {name:"나중에 선택"}).click();
+  await expect(page.locator(".resolve-conflict-button")).toBeVisible();
+  for (const width of widths) {
+    const current = await geometry(width);
+    expect(current, "warnings at " + width).toEqual(baseline.get(width));
+    for (const [x, , w, h] of current.controls) {
+      expect(x).toBeGreaterThanOrEqual(0);
+      expect(x+w).toBeLessThanOrEqual(width);
+      expect(w).toBeGreaterThan(50);
+      expect(h).toBeGreaterThanOrEqual(36);
+    }
+    const overflow = await page.locator(".admin-topbar").evaluate(bar =>
+      [...bar.querySelectorAll("button,.save-state,.brand-lockup,.backup-warning,.monitor-health")].filter(el =>
+        el.scrollWidth > el.clientWidth + 1 || el.getBoundingClientRect().right > innerWidth
+      ).map(el => el.className));
+    expect(overflow, "overflow at " + width).toEqual([]);
+  }
+  await page.clock.fastForward(3500);
+  await expect(alert).toHaveCount(0);
+  await geometry(800);
+  await page.evaluate(() => window.scrollTo(0,0));
+  await page.screenshot({path:"test-results/topbar-warnings.png",clip:{x:0,y:0,width:800,height:230}});
+});
+
+test("expiry hides at local midnight, a synced extension restores visibility until manual cleanup", async ({page}) => {
+  await fakeCatalog(page);
+  const data = fixture(0);
+  const saved = await boot(page, data);
+  const button = (name:string) => page.getByRole("button", {name,exact:true});
+  await page.evaluate(() => { (window as any).remoteEnd = "2026-09-21"; });
+  await button("지금 조회").click();
+  await button("등록").click();
+  await expect.poll(() => saved().items[0]?.endDate).toBe("2026-09-21");
+  await page.goto("/?view=display");
+  await expect(page.locator(".display-table")).toContainText("새 영화 A");
+  await page.clock.fastForward(12*60*60*1000);
+  await expect(page.locator(".empty-display")).toBeVisible();
+  expect(saved().items).toHaveLength(1);
+  await page.goto("/");
+  await expect(button("만료 항목 정리 (1)")).toBeEnabled();
+  await button("지금 조회").click();
+  await expect.poll(() => saved().items[0]?.endDate).toBe("2026-09-30");
+  await expect(button("만료 항목 정리 (0)")).toBeDisabled();
+  await page.getByLabel("새 영화 A 종료일").fill("2026-09-20");
+  await page.getByRole("heading",{name:"경품 데이터"}).click();
+  await expect(button("지금 조회")).toBeEnabled();
+  await page.evaluate(() => { (window as any).remoteEnd = "2026-10-01"; });
+  await button("지금 조회").click();
+  await expect(button("종료일 자동 복귀")).toBeVisible();
+  expect(saved().items[0].endDate).toBe("2026-09-20");
+  await button("만료 항목 정리 (1)").click();
+  await button("만료 항목 삭제").click();
+  await expect.poll(() => saved().items.length).toBe(0);
+  await button("지금 조회").click();
+  await expect(button("등록")).toHaveCount(0);
+  await button("제외한 1건 다시 보기").click();
+  await expect(button("등록")).toBeVisible();
+  expect(saved().items).toHaveLength(0);
+});
+
+test("automatic registration follows the saved opt-in on scheduled and manual lookups", async ({page}) => {
+  await fakeCatalog(page);
+  const saved=await boot(page,fixture(0));
+  const register=page.getByLabel("신규 경품 자동 등록");
+  const lookup=page.getByRole("button",{name:"지금 조회"});
+  await expect(register).not.toBeChecked();
+  await lookup.click();
+  await expect(page.getByRole("button",{name:"등록",exact:true})).toBeVisible();
+  await register.check();
+  await expect.poll(()=>(saved() as any).guroAutoRegister).toBe(true);
+  await page.reload();
+  await expect(register).toBeChecked();
+  await page.getByLabel("10분 자동 연동").check();
+  await expect(lookup).toBeEnabled();
+  await page.clock.fastForward(1500);
+  await expect.poll(()=>saved().items.length).toBe(1);
+  await expect(page.locator("#guro-panel")).toContainText("자동 등록 1건");
+  await page.locator("#guro-panel").screenshot({path:"test-results/auto-on.png"});
+  const id=saved().items[0].id;
+  await lookup.click();
+  await expect(page.getByRole("button",{name:"현재 재고 고정"})).toBeVisible();
+  expect(saved().items.map(i=>i.id)).toEqual([id]);
+  await page.getByRole("button",{name:"새 영화 A 삭제"}).click();
+  await expect.poll(()=>saved().items.length).toBe(0);
+  await lookup.click();
+  await expect(page.getByRole("button",{name:"제외한 1건 다시 보기"})).toBeVisible();
+  expect(saved().items).toHaveLength(0);
+  await page.getByRole("button",{name:"제외한 1건 다시 보기"}).click();
+  await lookup.click();
+  await expect.poll(()=>saved().items.length).toBe(1);
+  await page.getByRole("button",{name:"연결 해제"}).click();
+  await expect.poll(()=>Object.hasOwn(saved().items[0],"cgv")).toBe(false);
+  await lookup.click();
+  await expect(page.getByRole("button",{name:"제외한 1건 다시 보기"})).toBeVisible();
+  expect(saved().items).toHaveLength(1);
+  await register.uncheck();
+  await expect.poll(()=>(saved() as any).guroAutoRegister).toBe(false);
+});
+
+test("archive is automatic at local midnight and renewed gifts keep manual stock", async ({page}) => {
+  await page.setViewportSize({width:1450,height:1040});
+  await fakeCatalog(page);
+  const data=fixture(2);
+  const latest={movie:"새 영화 A",gift:"포스터",format:"SCREENX",status:"available",startDate:"2026-09-01",endDate:"2026-09-18"};
+  Object.assign(data.items[0],latest,{status:"soldout",cgv:{key:"0010:123:345",latest,locks:["status"]}});
+  Object.assign(data.items[1],{movie:"다른 영화",gift:"메인 포스터"});
+  const saved=await boot(page,Object.assign(data,{guroAutoRegister:true}));
+  const button=(name:string)=>page.getByRole("button",{name,exact:true});
+  await expect(button("관리 목록 (2)")).toHaveAttribute("aria-pressed","true");
+  await expect(button("보관함 (0)")).toBeDisabled();
+  await page.clock.fastForward(12*60*60*1000);
+  await expect(button("관리 목록 (1)")).toBeVisible();
+  await expect(page.locator(".movie-input")).toHaveCount(1);
+  expect(saved().items.length).toBe(2);
+  await page.reload();
+  await button("보관함 (1)").click();
+  await expect(page.locator(".movie-input")).toHaveValue("새 영화 A");
+  await expect(page.locator(".schedule-badge")).toHaveText("보관 중");
+  await page.locator(".data-panel").screenshot({path:"test-results/archive.png"});
+  await button("지금 조회").click();
+  await expect(button("보관함 (0)")).toBeDisabled();
+  await expect(page.locator(".movie-input")).toHaveCount(2);
+  await expect.poll(()=>saved().items[0].endDate).toBe("2026-09-30");
+  expect(saved().items[0].id).toBe("0");
+  expect(saved().items[0].status).toBe("soldout");
+  await page.locator("#guro-panel").screenshot({path:"test-results/registration.png"});
+});
+
+test("archive cleanup never touches active rows and undo restores the original CGV link", async ({page}) => {
+  const data=fixture(3);
+  const latest={movie:"이전 행사",gift:"포스터",format:"전체",status:"soldout",startDate:"2026-09-01",endDate:"2026-09-17"};
+  Object.assign(data.items[0],latest,{cgv:{key:"0010:123:345",latest,locks:[]}});
+  data.items[1].endDate="2026-09-20";
+  const saved=await boot(page,data);
+  const button=(name:string)=>page.getByRole("button",{name,exact:true});
+  await expect(button("만료 항목 정리 (1)")).toBeEnabled();
+  await button("보관함 (1)").click();
+  await button("보관함 비우기 (1)").click();
+  await button("보관 항목 삭제").click();
+  await expect.poll(()=>saved().items.map(i=>i.id)).toEqual(["1","2"]);
+  expect((saved() as any).guroIgnored).toEqual(["0010:123:345"]);
+  await button("되돌리기").click();
+  await expect.poll(()=>saved().items.length).toBe(3);
+  expect((saved() as any).guroIgnored).toEqual([]);
+  await button("보관함 (1)").click();
+  await page.getByLabel("이전 행사 종료일").fill("2026-09-30");
+  await page.getByRole("heading",{name:"경품 데이터"}).click();
+  await expect(button("관리 목록 (3)")).toBeVisible();
+  await expect.poll(()=>(saved().items[0] as any).cgv.locks).toEqual(["endDate"]);
+});
+
+test("an open archive confirmation never deletes a new arrival at midnight", async ({page}) => {
+  const data=fixture(2);
+  data.items[0].endDate="2026-09-17";
+  data.items[1].endDate="2026-09-18";
+  const saved=await boot(page,data);
+  const button=(name:string)=>page.getByRole("button",{name,exact:true});
+  await button("보관함 (1)").click();
+  await button("보관함 비우기 (1)").click();
+  await page.clock.fastForward(12*60*60*1000);
+  await expect(button("보관함 (2)")).toBeVisible();
+  await expect(page.getByRole("dialog")).not.toContainText("영화 1");
+  await button("보관 항목 삭제").click();
+  await expect.poll(()=>saved().items.map(i=>i.id)).toEqual(["1"]);
 });

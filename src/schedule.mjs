@@ -33,6 +33,17 @@ export function getScheduleState(item, date) {
   return { active: true, reason: "active", label: "노출 중" };
 }
 
+// Archive is a view of stored rows. Keeping the original id and CGV link
+// means an extended event can return without a migration or a midnight write.
+// Use local calendar days, including across month, leap-year and DST changes.
+export function isArchived(item, now) {
+  if (getScheduleState(item, now).reason !== "expired") return false;
+  const cutoff = new Date(now);
+  cutoff.setHours(12, 0, 0, 0);
+  cutoff.setDate(cutoff.getDate() - 3);
+  return item.endDate < localDateString(cutoff);
+}
+
 const STATUSES = ["available", "depleting", "low", "soldout", "ready"];
 const ALL_DAYS = [0, 1, 2, 3, 4, 5, 6];
 
@@ -74,7 +85,7 @@ export function normalizeAppData(data) {
         ...item,
         id,
         movie: text(item.movie, ""),
-        format: text(item.format, ""),
+        format: text(item.format, "").trim() || "전체",
         gift: text(item.gift, ""),
         status: STATUSES.includes(item.status) ? item.status : "ready",
         startDate: text(item.startDate, ""),

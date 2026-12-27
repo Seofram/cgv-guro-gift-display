@@ -298,4 +298,11 @@ if ($handle -eq [IntPtr]::Zero) {
 )
 
 $handle.ToInt64().ToString() | Set-Content -LiteralPath $stateFile -Encoding ascii
+# The kiosk cannot finish loading until this server request returns.
+try {
+  Start-Process powershell.exe -WindowStyle Hidden -ArgumentList @(
+    "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
+    ('"' + (Join-Path $PSScriptRoot "app-icon.ps1") + '"'), "-Display"
+  ) | Out-Null
+} catch { Write-Verbose $_ }
 Write-Output "opened:$($targetScreen.DeviceName):$($bounds.Width)x$($bounds.Height)"

@@ -174,11 +174,15 @@ try {
   $replay = Save-Data (New-Payload "2026-08-13T00:00:01.000Z" "stale") $revision
   Assert-That ($replay.Status -eq 409) "reusing the previous revision is refused with 409"
   $revision = [long]$saved.Body.revision
-  $rotated = Save-Data (New-Payload "2026-08-13T00:00:00.000Z" $guro $true) $revision
+  $withAuto = New-Payload "2026-08-13T00:00:00.000Z" $guro $true | ConvertFrom-Json
+  $withAuto | Add-Member guroAutoRegister $true
+  $rotated = Save-Data ($withAuto | ConvertTo-Json -Depth 10) $revision
   Assert-That ($rotated.Status -eq 200) "a second write from the returned revision succeeds"
   $revision = [long]$rotated.Body.revision
   $stored = Invoke-Api -Path "/data"
   Assert-That ($stored.Body.data.settings.location -eq $guro -and $stored.Body.data.settings.rotateNotices -eq $true -and [long]$stored.Body.revision -eq $revision) "Korean text and settings round-trip with the revision"
+
+  Assert-That ($stored.Body.data.guroAutoRegister -is [bool] -and $stored.Body.data.guroAutoRegister) "Guro auto-registration persists as a boolean"
 
   Write-Host "== request-origin checks =="
   $body = New-Payload "2026-08-14T00:00:00.000Z" "attacker"
@@ -205,6 +209,7 @@ try {
     { param($v) $v.settings.notices = @($null) },
     { param($v) $v.settings.showSoldout = 1 },
     { param($v) $v.settings | Add-Member rotateNotices "true" },
+    { param($v) $v | Add-Member guroAutoRegister "true" },
     { param($v) $v.items[0].startDate = 123 }
   )) {
     $bad = $validJson | ConvertFrom-Json

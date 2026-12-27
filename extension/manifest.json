@@ -1,0 +1,25 @@
+{
+  "manifest_version": 3,
+  "name": "CGV 구로 경품 연동",
+  "version": "1.7.0",
+  "description": "구로점 관리 창이 요청한 경품 목록과 재고만 읽습니다.",
+  "permissions": ["storage"],
+  "host_permissions": [
+    "https://cgv.co.kr/*"
+  ],
+  "background": {
+    "service_worker": "worker.js",
+    "type": "module"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "http://127.0.0.1/"
+      ],
+      "js": [
+        "bridge.js"
+      ],
+      "run_at": "document_start"
+    }
+  ]
+}

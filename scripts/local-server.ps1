@@ -32,7 +32,7 @@ if ($Supervise) {
 }
 
 $script:StartedAt = [Diagnostics.Stopwatch]::StartNew()
-$script:Version = "1.5.1"
+$script:Version = "1.7.0"
 $script:WebRoot = Join-Path (Split-Path $PSScriptRoot -Parent) "web"
 $script:RuntimeDirectory = Join-Path $env:LOCALAPPDATA "CGVGiftDisplay"
 $script:DatabasePath = Join-Path $script:RuntimeDirectory "inventory.db"
@@ -408,12 +408,47 @@ function Get-AppDataProblem {
   if ($Value.items -isnot [Array]) { return "items는 목록이어야 합니다." }
   if ($Value.items.Count -gt 500) { return "items가 너무 많습니다." }
 
+  $sourcePattern = '^0010:[0-9]{1,32}:[0-9]{1,32}$'
+  $linked = New-Object Collections.Generic.HashSet[string]
+  if ($names -ccontains "guroAuto" -and $Value.guroAuto -isnot [bool]) { return "guroAuto" }
+  if ($names -ccontains "guroAutoRegister" -and $Value.guroAutoRegister -isnot [bool]) { return "guroAutoRegister" }
+  if ($names -ccontains "guroIgnored") {
+    if ($Value.guroIgnored -isnot [array] -or $Value.guroIgnored.Count -gt 2000) { return "guroIgnored" }
+    foreach ($key in $Value.guroIgnored) {
+      if ($key -isnot [string] -or $key -notmatch $sourcePattern) { return "guroIgnored" }
+    }
+  }
   $ids = New-Object Collections.Generic.HashSet[string]
   for ($index = 0; $index -lt $Value.items.Count; $index++) {
     $item = $Value.items[$index]
     $label = "items[$index]"
     if ($item -isnot $object) { return "$label 형식이 올바르지 않습니다." }
     $fields = @($item.PSObject.Properties.Name)
+    if ($fields -ccontains "cgv") {
+      $link = $item.cgv
+      $source = $link.latest
+      $problem = "items[$index].cgv"
+      if ($link -isnot $object -or $link.key -isnot [string] -or $link.key -notmatch $sourcePattern -or
+          -not $linked.Add($link.key) -or $source -isnot $object -or $link.locks -isnot [array]) { return $problem }
+      $allowed = @("movie","format","gift","startDate","endDate","status")
+      $locked = New-Object Collections.Generic.HashSet[string]
+      foreach ($field in $link.locks) {
+        if ($field -isnot [string] -or $allowed -cnotcontains $field -or -not $locked.Add($field)) { return $problem }
+      }
+      $props = @($source.PSObject.Properties.Name)
+      if ($props.Count -ne 6) { return $problem }
+      foreach ($field in $allowed) {
+        if ($props -cnotcontains $field -or -not (Test-TextValue $source.$field 2000)) { return $problem }
+      }
+      if (-not $source.movie.Trim() -or -not $source.gift.Trim() -or
+          $source.status -cnotin @("available","depleting","low","soldout")) { return $problem }
+      foreach ($dayText in @($source.startDate, $source.endDate)) {
+        $parsed = [datetime]::MinValue
+        if (-not [datetime]::TryParseExact($dayText, "yyyy-MM-dd", [cultureinfo]::InvariantCulture,
+            [Globalization.DateTimeStyles]::None, [ref]$parsed)) { return $problem }
+      }
+      if ($source.startDate -gt $source.endDate) { return $problem }
+    }
     foreach ($field in @(
       "id", "movie", "format", "gift", "status",
       "startDate", "endDate", "days", "visible"

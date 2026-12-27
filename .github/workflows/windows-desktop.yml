@@ -42,6 +42,7 @@ jobs:
           $packageDirectory = Join-Path $env:RUNNER_TEMP "cgv-guro-gift-display"
           New-Item -ItemType Directory -Path $packageDirectory -Force | Out-Null
           New-Item -ItemType Directory -Path (Join-Path $packageDirectory "scripts") -Force | Out-Null
+          Copy-Item "extension" (Join-Path $packageDirectory "extension") -Recurse
           Copy-Item "server-dist" (Join-Path $packageDirectory "web") -Recurse
           Copy-Item @(
             "browser-settings.json", "start-local.bat", "reset-data.bat",
@@ -51,7 +52,7 @@ jobs:
           Copy-Item @(
             "scripts/browser.ps1", "scripts/server-process.ps1",
             "scripts/sqlite-store.ps1", "scripts/local-server.ps1",
-            "scripts/start-server.ps1", "scripts/open-admin.ps1",
+            "scripts/start-server.ps1", "scripts/open-admin.ps1", "scripts/app-icon.ps1",
             "scripts/display-window.ps1", "scripts/reset-data.ps1",
             "scripts/clean-uninstall.ps1"
           ) (Join-Path $packageDirectory "scripts")
