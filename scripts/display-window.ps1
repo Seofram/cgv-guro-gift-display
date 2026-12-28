@@ -140,14 +140,14 @@ function Get-TrackedDisplayHandles {
       Where-Object { [CgvDisplayWindow]::IsWindow($_) }
   )
   $tracked += @(
-    [CgvDisplayWindow]::FindWindows("CGV 구로 경품 전시 화면")
+    [CgvDisplayWindow]::FindWindows("CGV 경품 전시 화면")
   )
   return @($tracked | Sort-Object { $_.ToInt64() } -Unique)
 }
 
 function Close-DisplayWindow {
   $handles = @(
-    [CgvDisplayWindow]::FindWindows("CGV 구로 경품 전시 화면")
+    [CgvDisplayWindow]::FindWindows("CGV 경품 전시 화면")
   )
 
   if (Test-Path -LiteralPath $stateFile) {
@@ -266,7 +266,7 @@ $handle = [IntPtr]::Zero
 for ($attempt = 0; $attempt -lt 60; $attempt++) {
   Start-Sleep -Milliseconds 200
   $displayHandles = @(
-    [CgvDisplayWindow]::FindWindows("CGV 구로 경품 전시 화면")
+    [CgvDisplayWindow]::FindWindows("CGV 경품 전시 화면")
   )
   $newBrowserHandles = @(
     [CgvDisplayWindow]::FindProcessWindows($browser.ProcessName) |

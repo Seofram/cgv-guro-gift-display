@@ -50,13 +50,14 @@ jobs:
           ) $packageDirectory
           Copy-Item (Get-ChildItem -File "README_*.md") $packageDirectory
           Copy-Item @(
-            "scripts/browser.ps1", "scripts/server-process.ps1",
+            "scripts/catalog-worker.ps1", "scripts/browser.ps1", "scripts/server-process.ps1",
             "scripts/sqlite-store.ps1", "scripts/local-server.ps1",
             "scripts/start-server.ps1", "scripts/open-admin.ps1", "scripts/app-icon.ps1",
             "scripts/display-window.ps1", "scripts/reset-data.ps1",
             "scripts/clean-uninstall.ps1"
           ) (Join-Path $packageDirectory "scripts")
 
+          & .\scripts\package-webview2.ps1 -PackageDirectory $packageDirectory
           Get-ChildItem $packageDirectory -Recurse -Filter *.ps1 | ForEach-Object {
             $content = [IO.File]::ReadAllText($_.FullName, [Text.Encoding]::UTF8)
             [IO.File]::WriteAllText(
@@ -127,6 +128,9 @@ jobs:
           "- Script startup: **$($result.StartupMs) ms**" >> $env:GITHUB_STEP_SUMMARY
           "- Runtime checks passed: **$($result.Checks)**" >> $env:GITHUB_STEP_SUMMARY
           "- Runtime: **Windows PowerShell 5.1**" >> $env:GITHUB_STEP_SUMMARY
+
+      - name: Verify offline WebView2 catalog across two app launches
+        run: node tests/windows/verify-catalog.mjs "${{ steps.package.outputs.directory }}"
 
       - uses: actions/upload-artifact@v4
         with:

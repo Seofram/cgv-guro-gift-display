@@ -256,8 +256,8 @@ test("legacy localStorage fallback and active drafts survive unrelated synchroni
 });
 
 for (const [response, status] of [
-  [{ tag_name: "v1.8.0" }, "업데이트 가능 · v1.8.0"],
-  [{ tag_name: "v1.7.0" }, "최신 버전입니다"],
+  [{ tag_name: "v1.9.0" }, "업데이트 가능 · v1.9.0"],
+  [{ tag_name: "v1.8.1" }, "최신 버전입니다"],
   [{ tag_name: "v1.5.0" }, "최신 버전입니다"],
   [{}, null],
   [null, null],
@@ -269,12 +269,12 @@ for (const [response, status] of [
       return response === null ? route.abort() : route.fulfill({ json: response });
     });
     await boot(page);
-    await expect(page.locator(".update-check")).toContainText("현재 버전 1.7.0");
+    await expect(page.locator(".update-check")).toContainText("현재 버전 1.8.1");
     const retry = page.getByRole("button", { name: "업데이트 확인", exact: true });
     await expect(retry).toBeEnabled();
     expect(checks).toBe(1);
     if (status) await expect(page.locator(".update-check")).toContainText(status);
-    else await expect(page.locator(".update-check")).toHaveText("현재 버전 1.7.0업데이트 확인");
+    else await expect(page.locator(".update-check")).toHaveText("현재 버전 1.8.1업데이트 확인");
     await page.getByRole("button", { name: "+ 항목 추가", exact: true }).click();
     await expect(page.locator(".movie-input")).toHaveCount(2);
     expect(checks).toBe(1);
@@ -289,14 +289,14 @@ test("automatic failure is silent and manual refresh discovers a release", async
   await page.route("https://api.github.com/**", (route) => {
     checks++;
     return checks === 1 ? route.fulfill({ status: 429, json: {} }) :
-      route.fulfill({ json: { tag_name: "v1.8.0" } });
+      route.fulfill({ json: { tag_name: "v1.9.0" } });
   });
   await boot(page);
   const retry = page.getByRole("button", { name: "업데이트 확인", exact: true });
   await expect(retry).toBeEnabled();
-  await expect(page.locator(".update-check")).toHaveText("현재 버전 1.7.0업데이트 확인");
+  await expect(page.locator(".update-check")).toHaveText("현재 버전 1.8.1업데이트 확인");
   await retry.click();
-  await expect(page.locator(".update-check")).toContainText("업데이트 가능 · v1.8.0");
+  await expect(page.locator(".update-check")).toContainText("업데이트 가능 · v1.9.0");
   expect(checks).toBe(2);
 });
 
@@ -308,7 +308,7 @@ test("pending startup check does not block inventory and times out silently", as
   await expect(page.locator(".movie-input")).toHaveCount(2);
   await page.clock.fastForward(3500);
   await expect(page.getByRole("button", { name: "업데이트 확인", exact: true })).toBeEnabled();
-  await expect(page.locator(".update-check")).toHaveText("현재 버전 1.7.0업데이트 확인");
+  await expect(page.locator(".update-check")).toHaveText("현재 버전 1.8.1업데이트 확인");
 });
 
 test("display startup never checks releases", async ({ page }) => {
@@ -390,7 +390,7 @@ test("display windows are read-only and only the real display sends a heartbeat"
   const token = "a".repeat(32);
   await page.goto(`/?view=display&kiosk=${token}`);
   await appReady(page);
-  await expect(page).toHaveTitle("CGV 구로 경품 전시 화면");
+  await expect(page).toHaveTitle("CGV 경품 전시 화면 · 구로");
   await page.clock.fastForward(1000);
   await expect.poll(() => clients.at(-1)).toBe(token);
   expect(await page.evaluate((key) => localStorage.getItem(key), STORAGE_KEY)).toBeNull();
@@ -400,10 +400,14 @@ test("display windows are read-only and only the real display sends a heartbeat"
 
   await page.goto("/?view=display&monitor=1");
   await expect(page.locator("html")).toHaveAttribute("data-app-ready", "true");
-  await expect(page).toHaveTitle("CGV 구로 경품 모니터링");
+  await expect(page).toHaveTitle("CGV 경품 모니터링 · 구로");
   clients.length = 0;
-  await page.clock.fastForward(1000);
-  await expect.poll(() => clients.length).toBeGreaterThan(0);
+  // The first poll may still be in flight. The display skips that tick,
+  // so advance the frozen clock again until we observe a fresh poll.
+  await expect.poll(async () => {
+    await page.clock.fastForward(1000);
+    return clients.length;
+  }).toBeGreaterThan(0);
   expect(clients.every((client) => client === undefined)).toBe(true);
   expect(await page.evaluate((key) => localStorage.getItem(key), STORAGE_KEY)).toBeNull();
 });
@@ -924,7 +928,8 @@ for (const [field, label] of [["movie", "영화명"], ["format", "관람 포맷"
 test("legacy excessive inventory is editable without truncation or hydration writes", async ({ page }) => {
   const data = fixture(501); data.settings.title = "기존 제목";
   const server = await controller(page, data);
-  await page.goto("/"); await appReady(page);
+  await page.goto("/");
+  await expect(page.locator("html")).toHaveAttribute("data-app-ready", "true", { timeout: 15000 });
   await expect(page.locator(".movie-input")).toHaveCount(501);
   await expect(page.locator(".validation-error")).toContainText("500개");
   await expect(page.getByRole("button", { name: "+ 항목 추가", exact: true })).toBeDisabled();
@@ -1081,19 +1086,24 @@ async function fakeCatalog(page: Page) {
     const w = window as any;
     w.lookupCount = 0;
     w.remoteStatus = "available";
-    document.addEventListener("guro:request", (event) => {
+  });
+  await page.route("**/catalog", async route => {
+    expect(route.request().headers()["x-cgv-lookup"]).toMatch(/^[a-f0-9]{32}$/);
+    const json = await page.evaluate(site => {
+      const w = window as any;
+      w.requestedSite = site;
       w.lookupCount++;
       const response = w.remoteStatus === "403" ? { kind: "error", reason: "http-403" } : {
         kind: "result", calls: 3, skipped: 0, rows: [{
-          key: "0010:123:345", latest: {
+          key: (w.wrongSite || site.siteNo) + ":123:345", latest: {
             movie: "새 영화 A", format: "SCREENX", gift: "포스터", status: w.remoteStatus,
             startDate: "2026-09-01", endDate: w.remoteEnd || "2026-09-30",
           },
         }],
       };
-      document.dispatchEvent(new CustomEvent("guro:" + (event as CustomEvent).detail,
-        { detail: JSON.stringify(response) }));
-    });
+      return response;
+    }, route.request().postDataJSON());
+    await route.fulfill({json});
   });
 }
 test("Guro approval, field locks, release, deletion and display", async ({ page }) => {
@@ -1182,7 +1192,8 @@ test("Guro links an existing row, preserves manual differences and can detach", 
   expect(saved().items[0].gift).toBe("경품 0");
 });
 
-test("Guro never contacts a different branch and handles missing bridge", async ({ page }) => {
+test("Guro never contacts a different branch and handles missing WebView2", async ({ page }) => {
+  await page.route("**/catalog", route => route.fulfill({ json: {kind:"error",reason:"webview"} }));
   const saved = await boot(page);
   const location = page.getByLabel("지점명", {exact:true});
   const fetchButton = page.getByRole("button",{name:"지금 조회",exact:true});
@@ -1190,10 +1201,7 @@ test("Guro never contacts a different branch and handles missing bridge", async 
   await expect(fetchButton).toBeDisabled();
   await location.fill("CGV 구로점");
   await fetchButton.click();
-  // The Web Lock is asynchronous. Wait for the bridge timeout to be armed before ticking.
-  await expect(page.getByRole("button", {name:"조회 중…", exact:true})).toBeDisabled();
-  await page.clock.fastForward(3100);
-  await expect(page.locator(".guro-warning")).toContainText("확장 프로그램");
+  await expect(page.locator(".guro-warning")).toContainText("WebView2");
   expect(saved().items).toHaveLength(1);
   await expect(page.locator(".movie-input")).toBeEditable();
 });
@@ -1458,4 +1466,94 @@ test("an open archive confirmation never deletes a new arrival at midnight", asy
   await expect(page.getByRole("dialog")).not.toContainText("영화 1");
   await button("보관 항목 삭제").click();
   await expect.poll(()=>saved().items.map(i=>i.id)).toEqual(["1"]);
+});
+
+test("site switch isolates manual rows, inventory, notices, locks and auto settings across reload", async ({page}) => {
+  await fakeCatalog(page);
+  const saved = await boot(page);
+  const button = (name: string) => page.getByRole("button", { name, exact:true });
+  const select = async (id: string, search = "") => {
+    await button("지점 선택").click();
+    if (search) await page.getByLabel("지점 검색").fill(search);
+    await page.getByLabel("운영 지점").selectOption(id);
+    await button("지점 적용").click();
+  };
+  await button("지금 조회").click();
+  await button("등록").click();
+  await page.locator(".status-select").last().selectOption("soldout");
+  await select("0056", "강남");
+  await expect(location(page)).toHaveValue("강남");
+  await expect(page.locator(".movie-input")).toHaveCount(0);
+  await expect(page.locator(".guro-info")).not.toContainText("최근 조회");
+  await expect(page.getByLabel("신규 경품 자동 등록")).not.toBeChecked();
+  await page.getByLabel("신규 경품 자동 등록").check();
+  await page.evaluate(() => { (window as any).wrongSite = "0010"; });
+  await button("지금 조회").click();
+  await expect(page.locator(".guro-warning")).toContainText("응답이 불완전");
+  await expect(page.locator(".movie-input")).toHaveCount(0);
+  await page.evaluate(() => { (window as any).wrongSite = ""; });
+  await button("지금 조회").click();
+  await expect.poll(() => (saved().items[0] as any)?.cgv?.key).toBe("0056:123:345");
+  expect(saved().settings.notices).toEqual([]);
+  await page.goto("/?view=display");
+  await expect(page.locator(".display-canvas")).toContainText("CGV 강남");
+  await expect(page.locator(".display-canvas")).not.toContainText("영화 0");
+  await page.goto("/");
+  await select("0010");
+  await expect(page.locator(".movie-input")).toHaveCount(2);
+  await expect(page.locator(".guro-tag .locked")).toHaveCount(1);
+  await expect(page.getByLabel("신규 경품 자동 등록")).not.toBeChecked();
+  await expect.poll(() => saved().settings.notices).toEqual(["공지 내용을 확인해 주세요."]);
+  await select("0056");
+  await expect(page.locator(".movie-input")).toHaveCount(1);
+  await expect(page.locator(".status-select")).toHaveValue("available");
+  await expect(page.getByLabel("신규 경품 자동 등록")).toBeChecked();
+});
+
+test("manual site details accept only a CGV detail URL or numeric code", async ({page}) => {
+  await fakeCatalog(page);
+  const saved = await boot(page);
+  const button = (name: string) => page.getByRole("button", { name, exact:true });
+  await button("지점 선택").click();
+  await button("직접 입력").click();
+  const code = page.getByLabel("CGV 지점 코드 또는 주소");
+  await code.fill("https://example.org/cnm/bzplcCgv/9999001");
+  await page.getByLabel("CGV 공식 지점명").fill("테스트극장");
+  await expect(button("지점 적용")).toBeDisabled();
+  await code.fill("https://cgv.co.kr/cnm/bzplcCgv/9999001");
+  await button("지점 적용").click();
+  await button("지금 조회").click();
+  await expect(page.locator(".guro-body")).toContainText("새 영화 A");
+  expect(await page.evaluate(() => (window as any).requestedSite)).toEqual({siteNo:"9999",name:"테스트극장"});
+  expect(saved().settings.location).toBe("테스트극장");
+});
+
+test("legacy board never displays Guro stock under an unrelated manual label", async ({page}) => {
+  const data = fixture(2);
+  data.settings.location = "강남";
+  const { movie, gift, format, status, startDate, endDate } = data.items[0];
+  Object.assign(data.items[0], { cgv: { key:"0010:1:2", locks:[], latest:{movie,gift,format,status,startDate,endDate} } });
+  await boot(page, data, true);
+  await expect(page.locator(".display-canvas")).toContainText("영화 1");
+  await expect(page.locator(".display-canvas")).not.toContainText("영화 0");
+});
+
+test("a non-Guro board polls only its own site and has an independent 10-minute timer", async ({page}) => {
+  await fakeCatalog(page);
+  const saved = await boot(page);
+  const button = (name: string) => page.getByRole("button", { name, exact:true });
+  await button("지금 조회").click();
+  await expect(page.locator(".guro-body")).toContainText("새 영화 A");
+  await button("지점 선택").click();
+  await page.getByLabel("운영 지점").selectOption("0013");
+  await button("지점 적용").click();
+  await page.getByLabel("신규 경품 자동 등록").check();
+  await page.getByLabel("10분 자동 연동").check();
+  await expect(button("지금 조회")).toBeEnabled();
+  await page.clock.fastForward(1000);
+  await expect.poll(() => (saved().items[0] as any)?.cgv?.key).toBe("0013:123:345");
+  await page.evaluate(()=> { (window as any).remoteStatus = "low"; });
+  await page.clock.fastForward(605000);
+  await expect.poll(() => saved().items[0].status).toBe("low");
+  expect(saved().items).toHaveLength(1);
 });

@@ -7,7 +7,7 @@ $root = Split-Path $PSScriptRoot -Parent
 $icon = Join-Path $root "web\favicon.ico"
 if (-not (Test-Path -LiteralPath $icon -PathType Leaf)) { return }
 
-$name = "CGV 구로 경품 관리"
+$name = "CGV 경품 관리"
 $target = Join-Path $PSHOME "powershell.exe"
 $launcher = Join-Path $PSScriptRoot "start-server.ps1"
 $arguments = '-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "' + $launcher + '"'
@@ -16,7 +16,7 @@ if (-not $Display) {
     $path = Join-Path $root ($name + ".lnk")
     $shell = New-Object -ComObject WScript.Shell
     $shortcut = $shell.CreateShortcut($path)
-    $marker = "CGV Gift Display - Guro"
+    $marker = "CGV Gift Display"
     if (-not (Test-Path -LiteralPath $path) -or $shortcut.Description -eq $marker) {
       $shortcut.TargetPath = $target
       $shortcut.Arguments = $arguments
@@ -31,7 +31,7 @@ if ($ShortcutOnly) { return }
 . (Join-Path $PSScriptRoot "browser.ps1")
 $browser = Get-CgvBrowser
 $profile = if ($Display) { $browser.DisplayProfileDirectory } else { $browser.AdminProfileDirectory }
-$title = if ($Display) { "CGV 구로 경품 전시 화면" } else { $name }
+$title = if ($Display) { "CGV 경품 전시 화면" } else { $name }
 
 # Use the window's own AppUserModelID and relaunch icon. Never change the
 # process-wide browser identity or settings of a personal browser profile.

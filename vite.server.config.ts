@@ -9,7 +9,7 @@ export default defineConfig({
     // The controller only accepts its own Host and Origin, so the development
     // proxy presents itself as the packaged application.
     proxy: Object.fromEntries(
-      ["/data", "/display", "/health"].map((path) => [
+      ["/data", "/display", "/health", "/catalog"].map((path) => [
         path,
         {
           target: controller,

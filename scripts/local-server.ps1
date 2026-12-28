@@ -32,7 +32,7 @@ if ($Supervise) {
 }
 
 $script:StartedAt = [Diagnostics.Stopwatch]::StartNew()
-$script:Version = "1.7.0"
+$script:Version = "1.8.1"
 $script:WebRoot = Join-Path (Split-Path $PSScriptRoot -Parent) "web"
 $script:RuntimeDirectory = Join-Path $env:LOCALAPPDATA "CGVGiftDisplay"
 $script:DatabasePath = Join-Path $script:RuntimeDirectory "inventory.db"
@@ -395,7 +395,7 @@ function Test-NumberValue {
 # Unknown extra fields are allowed and stored as they are; `rotateNotices`
 # is optional because data from v1.5.0 and earlier does not have it.
 function Get-AppDataProblem {
-  param($Value)
+  param($Value, [switch]$Nested)
   $object = [Management.Automation.PSCustomObject]
   if ($Value -isnot $object) { return "데이터 형식이 올바르지 않습니다." }
   $names = @($Value.PSObject.Properties.Name)
@@ -408,7 +408,19 @@ function Get-AppDataProblem {
   if ($Value.items -isnot [Array]) { return "items는 목록이어야 합니다." }
   if ($Value.items.Count -gt 500) { return "items가 너무 많습니다." }
 
-  $sourcePattern = '^0010:[0-9]{1,32}:[0-9]{1,32}$'
+  # Legacy v1.7 documents could only link Guro inventory.
+  $siteNo = "0010"
+  if ($names -ccontains "site") {
+    $site = $Value.site
+    if ($site -isnot $object -or $site.siteNo -isnot [string] -or
+        $site.siteNo -notmatch '^(?!0000)[0-9]{4}\z' -or
+        -not (Test-TextValue $site.name 80) -or $site.name -match '[\x00-\x1f]' -or
+        $Value.settings.location -cne $site.name) { return "site" }
+    $siteNo = $site.siteNo
+    $name = $site.name.Normalize() -replace '\s','' -replace '^CGV',''
+    if (-not $name -or (($siteNo -eq "0010") -ne ($name -eq "구로"))) { return "site" }
+  }
+  $sourcePattern = '^' + $siteNo + ':[0-9]{1,32}:[0-9]{1,32}\z'
   $linked = New-Object Collections.Generic.HashSet[string]
   if ($names -ccontains "guroAuto" -and $Value.guroAuto -isnot [bool]) { return "guroAuto" }
   if ($names -ccontains "guroAutoRegister" -and $Value.guroAutoRegister -isnot [bool]) { return "guroAutoRegister" }
@@ -515,6 +527,23 @@ function Get-AppDataProblem {
   }
   if ($fields -ccontains "rotateNotices" -and $settings.rotateNotices -isnot [bool]) {
     return "settings.rotateNotices 값이 올바르지 않습니다."
+  }
+  if ($names -ccontains "profiles") {
+    if ($Nested -or $Value.profiles -isnot [array]) { return "profiles" }
+    $boards = New-Object Collections.Generic.HashSet[string]
+    foreach ($board in (@($Value) + $Value.profiles)) {
+      if (-not [object]::ReferenceEquals($board, $Value)) {
+        $problem = Get-AppDataProblem $board -Nested
+        if ($problem) { return "profiles.$problem" }
+      }
+      $id = $board.site.siteNo
+      if (-not $id) {
+        $id = "local"
+        if (($board.settings.location -replace '\s','') -match '^(CGV)?구로(점)?$' -or
+            $board.guroIgnored.Count -or ($board.items | Where-Object { $_.cgv })) { $id = "0010" }
+      }
+      if (-not $boards.Add($id)) { return "profiles.duplicate" }
+    }
   }
   return $null
 }
@@ -719,7 +748,7 @@ function Get-RequestRejection {
     return @{ Status = 403; Message = "허용되지 않은 호스트입니다." }
   }
   $isApi = (
-    $Request.Path -eq "/data" -or
+    $Request.Path -in @("/data", "/catalog") -or
     $Request.Path.StartsWith("/display/", [StringComparison]::Ordinal)
   )
   if (-not $isApi) { return $null }
@@ -733,12 +762,101 @@ function Get-RequestRejection {
   }
   if (
     $Request.Method -eq "POST" -and
-    $Request.Path -eq "/data" -and
+    $Request.Path -in @("/data", "/catalog") -and
     (Get-RequestHeader $Request "content-type") -notmatch "^application/json(?:\s*;|$)"
   ) {
     return @{ Status = 415; Message = "application/json 형식만 저장할 수 있습니다." }
   }
   return $null
+}
+
+# One lookup at a time, in an STA runspace. Never block heartbeats,
+# revision checks or writes while waiting for the remote inventory.
+$script:CatalogJob = $null
+function Invoke-CgvCatalog {
+  param($Request, $Stream)
+  $id = Get-RequestHeader $Request "x-cgv-lookup"
+  if ($id -cnotmatch '^[a-f0-9]{32}\z') {
+    Write-JsonResponse $Stream 400 @{ kind = "error"; reason = "schema" }
+    return
+  }
+  $job = $script:CatalogJob
+  if ($Request.Method -eq "GET") {
+    if (-not $job -or $id -cne $job.Id) {
+      Write-JsonResponse $Stream 404 @{ kind = "error"; reason = "stale" }
+      return
+    }
+    $job.State.Lease.Restart()
+    $message = $job.State.Message
+    if ($job.Async.IsCompleted -and $message -match '"kind"\s*:\s*"progress"') {
+      $message = $job.State.Message
+      if ($message -match '"kind"\s*:\s*"progress"') {
+        Write-JsonResponse $Stream 500 @{ kind = "error"; reason = "webview" }
+        return
+      }
+    }
+    Write-HttpResponse $Stream 200 "application/json; charset=utf-8" ([Text.Encoding]::UTF8.GetBytes($message))
+    return
+  }
+  if ($Request.Method -ne "POST" -or $Request.Body.Length -gt 2048 -or
+      (Get-RequestHeader $Request "origin") -notin $script:AllowedOrigins) {
+    Write-JsonResponse $Stream 403 @{ kind = "error"; reason = "origin" }
+    return
+  }
+  if ($job -and -not $job.Async.IsCompleted) {
+    Write-JsonResponse $Stream 409 @{ kind = "error"; reason = "busy" }
+    return
+  }
+  # Resolve against the committed selection. Never accept a URL, script or
+  # extension path from a browser. Pre-1.8 links are restricted to Guro.
+  $requestSite = [Text.Encoding]::UTF8.GetString($Request.Body) | ConvertFrom-Json
+  $payload = Read-CgvData -DatabasePath $script:DatabasePath
+  $site = $null
+  if ($payload) {
+    $data = ConvertFrom-Json $payload
+    if ($data.site -and $data.site.name -ceq $data.settings.location) {
+      $site = $data.site
+    } elseif (-not $data.site -and ($data.settings.location -replace '\s','') -match '^(CGV)?구로(점)?$') {
+      $site = @{ siteNo = "0010"; name = "구로" }
+    }
+  }
+  if (-not $site -or $site.siteNo -cne $requestSite.siteNo -or $site.name -cne $requestSite.name) {
+    Write-JsonResponse $Stream 409 @{ kind = "error"; reason = "stale" }
+    return
+  }
+  $products = "[]"
+  if ($job) {
+    if ($job.SiteNo -ceq $site.siteNo -and $job.State.Products) { $products = $job.State.Products }
+    $job.Shell.Dispose()
+    $job.Space.Dispose()
+    $script:CatalogJob = $null
+  }
+  $selection = ConvertTo-Json @{ siteNo = $site.siteNo; name = $site.name } -Compress
+  $json = '{"site":' + $selection + ',"products":' + $products + '}'
+  $state = [hashtable]::Synchronized(@{
+    Message = '{"kind":"progress","done":0}'
+    Lease = [Diagnostics.Stopwatch]::StartNew()
+  })
+  $space = [RunspaceFactory]::CreateRunspace()
+  $shell = [PowerShell]::Create()
+  try {
+    $space.ApartmentState = "STA"
+    $space.ThreadOptions = "ReuseThread"
+    $space.Open()
+    $shell.Runspace = $space
+    $root = Split-Path $PSScriptRoot -Parent
+    [void]$shell.AddCommand((Join-Path $PSScriptRoot "catalog-worker.ps1")).AddArgument($state).AddArgument($root).AddArgument($script:RuntimeDirectory).AddArgument($json)
+    $script:CatalogJob = @{
+      Id = $id; SiteNo = $site.siteNo; State = $state
+      Space = $space; Shell = $shell; Async = $shell.BeginInvoke()
+    }
+  } catch {
+    $shell.Dispose()
+    $space.Dispose()
+    Write-JsonResponse $Stream 500 @{ kind = "error"; reason = "webview" }
+    return
+  }
+  Write-JsonResponse $Stream 200 @{ kind = "progress"; done = 0 }
 }
 
 function Invoke-Request {
@@ -756,6 +874,10 @@ function Invoke-Request {
   }
   if ($Request.Method -eq "OPTIONS") {
     Write-HttpResponse -Stream $Stream -Status 204 -ContentType "text/plain" -Body ([byte[]]@())
+    return
+  }
+  if ($Request.Path -ceq "/catalog") {
+    Invoke-CgvCatalog $Request $Stream
     return
   }
   if ($Request.Method -eq "GET" -and $Request.Path -eq "/health") {

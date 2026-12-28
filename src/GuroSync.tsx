@@ -1,12 +1,14 @@
 import { choiceLabel as label } from "./Stock";
 import { useCallback, useEffect, useRef, useState } from "react";
 import "./guro.css";
-import type { AppData, GiftItem } from "./App";
+import { SitePicker } from "./SitePicker";
+import { activeSite, profileId } from "./sites.mjs";
+import type { AppData, GiftItem, Site } from "./App";
 import { applyGuroSync, needsReview } from "./guro-sync.mjs";
 import { localDateString, nextUpdatedAt } from "./schedule.mjs";
 import { DATA_LIMITS, validateAppData } from "./data-validation.mjs";
 import {
-  GURO_FIELDS, isGuro, linkGift, releaseField, scheduleDue, validLink, validSource,
+  GURO_FIELDS, linkGift, releaseField, scheduleDue, validLink, validSource,
 } from "./guro.mjs";
 
 type Field = keyof typeof GURO_FIELDS;
@@ -14,9 +16,8 @@ type Source = { key: string; latest: Pick<GiftItem, Field> };
 export type Link = Source & { locks: Field[] };
 type Result = { rows: Source[]; skipped: number; calls: number };
 type Props = { data: AppData; edit: (update: (current: AppData) => AppData) => void; blocked: boolean; archivedIds: Set<string>; inArchive: boolean };
-const LAST = "guro-sync-attempt-v1";
-const SUCCESS = "guro-sync-success-v1";
-const STOP = "guro-sync-stop-v1";
+// A legacy Edge-extension failure must not permanently pause the new host.
+const STOP = "cgv-webview-stop-v1";
 function read(key: string) {
   try { return Number(localStorage.getItem(key)) || 0; } catch { return 0; }
 }
@@ -24,45 +25,42 @@ function write(key: string, value: number) {
   try { localStorage.setItem(key, String(value)); } catch { /* local timer remains active */ }
 }
 
-function requestCatalog(progress: (message: string) => void): Promise<Result> {
-  return new Promise((resolve, reject) => {
-    const id = crypto.randomUUID();
-    const name = "guro:" + id;
-    let timer: number;
-    const finish = () => {
-      clearTimeout(timer);
-      document.removeEventListener(name, receive);
-    };
-    const fail = (reason: string) => { finish(); reject(new Error(reason)); };
-    function receive(e: Event) {
-      try {
-        const message = JSON.parse((e as CustomEvent).detail);
-        if (message.kind === "progress") {
-          clearTimeout(timer);
-          timer = window.setTimeout(() => fail("timeout"), 90000);
-          progress(message.total ? "재고 조회 중 · " + message.done + " / " + message.total : "목록 조회 중…");
-          return;
-        }
-        if (message.kind === "error") return fail(message.reason);
-        const { rows, skipped, calls } = message;
-        if (message.kind !== "result" || !Array.isArray(rows) || !rows.length ||
-            !rows.every(validSource) || rows.length > 150 ||
-            new Set(rows.map(r => r.key)).size !== rows.length ||
-            !Number.isInteger(skipped) || !Number.isInteger(calls)) return fail("schema");
-        finish();
-        resolve({ rows, skipped, calls });
-      } catch { fail("schema"); }
+async function requestCatalog(site: Site, progress: (message: string) => void): Promise<Result> {
+  const id = crypto.randomUUID().replaceAll("-", "");
+  const deadline = Date.now() + 380000;
+  for (let first = true; Date.now() < deadline; first = false) {
+    const response = await fetch("/catalog", {
+      method: first ? "POST" : "GET",
+      headers: { "X-CGV-Lookup": id, ...(first && { "Content-Type": "application/json" }) },
+      body: first ? JSON.stringify({ siteNo: site.siteNo, name: site.name }) : undefined,
+      cache: "no-store", redirect: "error", signal: AbortSignal.timeout(12000),
+    });
+    if (!response.headers.get("content-type")?.includes("application/json")) throw new Error("controller");
+    const message = await response.json();
+    if (message.kind === "error") throw new Error(message.reason);
+    if (!response.ok) throw new Error("controller");
+    if (message.kind === "progress") {
+      progress(message.total ? "재고 조회 중 · " + message.done + " / " + message.total : "목록 조회 중…");
+      await new Promise(resolve => window.setTimeout(resolve, 750));
+      continue;
     }
-    timer = window.setTimeout(() => fail("extension"), 3000);
-    document.addEventListener(name, receive);
-    document.dispatchEvent(new CustomEvent("guro:request", { detail: id }));
-  });
+    const { rows, skipped, calls } = message;
+    if (message.kind !== "result" || !Array.isArray(rows) || !rows.length ||
+        !rows.every(row => validSource(row) && row.key.startsWith(site.siteNo + ":")) || rows.length > 150 ||
+        new Set(rows.map(r => r.key)).size !== rows.length ||
+        !Number.isInteger(skipped) || !Number.isInteger(calls)) throw new Error("schema");
+    return { rows, skipped, calls };
+  }
+  throw new Error("timeout");
 }
 
 const errors: Record<string, string> = {
-  extension: "확장 프로그램이 응답하지 않습니다. Edge로 설정하고 관리 창을 모두 닫은 뒤 start-local.bat을 다시 실행하세요.",
-  empty: "구로점 행사 목록이 비어 있습니다.",
-  missing: "구로점 재고를 확인할 수 없습니다.",
+  webview: "조회 모듈을 시작할 수 없습니다. WebView2 런타임과 패키지의 webview2·extension 폴더를 확인하세요.",
+  controller: "조회 서버에 연결할 수 없습니다. 새 버전의 start-local.bat을 실행하세요.",
+  stale: "저장된 지점이나 서버가 변경되었습니다. 지점을 확인한 뒤 다시 조회하세요.",
+  network: "CGV 서버에 연결할 수 없습니다. 인터넷 연결을 확인하세요.",
+  empty: "선택한 지점의 행사 목록이 비어 있습니다.",
+  missing: "선택한 지점의 재고를 확인할 수 없습니다.",
   schema: "응답이 불완전하거나 예상한 형식과 다릅니다.",
   busy: "다른 관리 창에서 조회 중입니다.",
   timeout: "응답 시간이 초과되었습니다.",
@@ -73,6 +71,15 @@ const errors: Record<string, string> = {
 
 export function GuroSync(props: Props) {
   const { data, blocked, edit, archivedIds, inArchive } = props;
+  const site = activeSite(data);
+  const scope = profileId(data);
+  const LAST = "guro-sync-attempt-v1" + (scope === "0010" ? "" : ":" + scope);
+  const SUCCESS = "guro-sync-success-v1" + (scope === "0010" ? "" : ":" + scope);
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
   const ref = useRef(props);
   ref.current = props;
   const panel = useRef<HTMLElement>(null);
@@ -99,7 +106,7 @@ export function GuroSync(props: Props) {
     return () => window.removeEventListener("storage", onOtherWindow);
   }, []);
   const [selection, setSelection] = useState<Record<string, string>>({});
-  const here = isGuro(data.settings.location);
+  const here = !!site;
   const auto = data.guroAuto === true;
   const autoRegister = data.guroAutoRegister === true;
   const allLinked = data.items.filter(i => validLink(i.cgv));
@@ -129,7 +136,8 @@ export function GuroSync(props: Props) {
     if (running.current) return;
     const job = async () => {
       const current = ref.current;
-      if (current.blocked || !isGuro(current.data.settings.location)) return;
+      const requested = activeSite(current.data);
+      if (!mounted.current || current.blocked || !requested) return;
       if (!manualRequest && (!current.data.guroAuto || read(STOP) ||
           !scheduleDue(Date.now(), Math.max(last.current, read(LAST))))) return;
       running.current = true;
@@ -138,16 +146,23 @@ export function GuroSync(props: Props) {
       setProgress("연결 중…");
       setError("");
       try {
-        const result = await requestCatalog(setProgress);
+        const result = await requestCatalog(requested, setProgress);
         const latest = ref.current;
-        if (!isGuro(latest.data.settings.location) || (!manualRequest && !latest.data.guroAuto)) return;
+        const selected = activeSite(latest.data);
+        if (!mounted.current || selected?.siteNo !== requested.siteNo || selected.name !== requested.name ||
+            (!manualRequest && !latest.data.guroAuto)) return;
         if (latest.blocked || document.activeElement?.closest(".date-range")) {
           setError("수정 중이라 반영을 보류했습니다. 저장 후 다시 조회하세요.");
           return;
         }
         const { data: merged, added, full } = applyGuroSync(latest.data, result.rows);
         if (validateAppData(merged)) throw new Error("schema");
-        latest.edit(current => current === latest.data ? merged : current);
+        let applied = false;
+        latest.edit(current => {
+          applied = current === latest.data;
+          return applied ? merged : current;
+        });
+        if (!applied) return;
         const at = Date.now();
         write(SUCCESS, at);
         setLastSuccess(at);
@@ -157,8 +172,9 @@ export function GuroSync(props: Props) {
         if (manualRequest) setOpen(true);
       } catch (e) {
         setSnapshot(undefined);
-        const reason = (e as Error).message;
-        if (["extension", "http-403", "http-429"].includes(reason)) {
+        const reason = e instanceof TypeError ? "controller" :
+          (e as Error).name === "TimeoutError" ? "timeout" : (e as Error).message;
+        if (["webview", "http-403", "http-429"].includes(reason)) {
           write(STOP, 1);
           setPaused(true);
         }
@@ -203,19 +219,22 @@ export function GuroSync(props: Props) {
   const ignoredWith = (key: string) => [...new Set([...(data.guroIgnored ?? []), key])].slice(-2000);
   const ignore = (key: string) => change({ guroIgnored: ignoredWith(key) });
 
-  return <section id="guro-panel" className="panel guro" ref={panel} aria-label="구로 경품 연동">
+  return <section id="guro-panel" className="panel guro" ref={panel} aria-label="CGV 경품 연동">
     <div className="guro-bar">
       <div className="guro-info">
-        <h3><i className={error || paused || !here ? "warn" : auto ? "on" : ""}/>CGV 구로
+        <h3><i className={error || paused || !here ? "warn" : auto ? "on" : ""}/>CGV {site?.name ?? "경품 연동"}
           <small>연동 {allLinked.length}건</small>
           {!!snapshot?.added && <b>자동 등록 {snapshot.added}건</b>}
           {!!pending.length && <b>검토 대기 {pending.length}건</b>}
         </h3>
-        <p role="status">{!here ? "구로점 전용입니다. 다른 지점에서는 조회가 중지됩니다." :
+        <p role="status">{!here ? (allLinked.length ? "전시 지점과 연결된 경품의 지점이 달라 연동 경품을 숨겼습니다. 지점 선택에서 확인하세요." :
+          "지점 선택에서 운영 지점을 지정하면 조회할 수 있습니다.") :
           progress || (lastText ? "최근 조회 " + lastText + (snapshot ? " · " + snapshot.rows.length + "건" : "") :
           auto ? "관리 창이 열려 있을 때 10분마다 조회합니다." : "지금 조회를 눌러 경품을 확인하세요.")}</p>
       </div>
       <div className="guro-actions">
+        <SitePicker data={data} disabled={blocked || !!progress}
+          apply={next => edit(current => current === data ? next : current)} />
         <label><input type="checkbox" checked={auto} disabled={blocked || (!here && !auto)}
           onChange={() => {
             if (!auto && !snapshot && !paused) { last.current = 0; write(LAST, 0); }
@@ -277,7 +296,7 @@ export function GuroSync(props: Props) {
           }}>연결 해제</button>
         </div>
       </div>)}
-      {!linked.length && !pending.length && <p>{snapshot ? "검토할 새 경품이 없습니다." : "지금 조회를 눌러 구로점 경품을 확인하세요."}</p>}
+      {!linked.length && !pending.length && <p>{snapshot ? "검토할 새 경품이 없습니다." : "지금 조회를 눌러 선택한 지점의 경품을 확인하세요."}</p>}
       {!!data.guroIgnored?.length && <div className="guro-actions">
         <button disabled={inhibited} onClick={() => change({ guroIgnored: [] })}>제외한 {data.guroIgnored.length}건 다시 보기</button>
         {autoRegister && <p>제외를 해제하면 다음 조회부터 자동 등록 대상에 포함됩니다.</p>}

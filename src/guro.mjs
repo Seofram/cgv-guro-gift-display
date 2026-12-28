@@ -1,10 +1,11 @@
 import { nextUpdatedAt, sameAppData, getScheduleState } from "./schedule.mjs";
+import { validBatch } from "./sites.mjs";
 
 export const GURO_FIELDS = Object.freeze({
   movie: "영화명", format: "포맷", gift: "경품명", status: "재고", startDate: "시작일", endDate: "종료일",
 });
 const keys = Object.keys(GURO_FIELDS);
-const isKey = k => typeof k === "string" && /^0010:\d{1,32}:\d{1,32}$/.test(k);
+const isKey = k => typeof k === "string" && /^(?!0000)\d{4}:\d{1,32}:\d{1,32}$/.test(k);
 export function validSource(row) {
   const f = row?.latest;
   return isKey(row?.key) && !!f && keys.every(k => typeof f[k] === "string" && f[k].length <= 2000)
@@ -21,9 +22,6 @@ export function validPrefs(data) {
     (data.guroAutoRegister === undefined || typeof data.guroAutoRegister === "boolean") &&
     (data.guroIgnored === undefined || (Array.isArray(data.guroIgnored) &&
       data.guroIgnored.length <= 2000 && data.guroIgnored.every(isKey)));
-}
-export function isGuro(location) {
-  return /^(?:CGV)?구로(?:점)?$/i.test(location.replace(/\s/g, ""));
 }
 export function setManualFields(item, patch) {
   const updated = { ...item, ...patch };
@@ -47,9 +45,8 @@ export function linkGift(row, previous) {
   return { ...item, cgv: { key: row.key, latest, locks } };
 }
 export function mergeGuro(current, rows) {
-  if (!isGuro(current.settings.location)) return current;
+  if (!validBatch(current, rows, validSource)) return current;
   const byKey = new Map(rows.map(r => [r.key, r]));
-  if (!rows.length || rows.length !== byKey.size || !rows.every(validSource)) return current;
   let changed = false;
   const items = current.items.map(item => {
     const row = byKey.get(item.cgv?.key);

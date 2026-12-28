@@ -368,6 +368,38 @@ try {
   Stop-TestServer $browserServer
 }
 
+Write-Host "== site inventory isolation and nested board validation =="
+$siteServer = Start-TestServer
+try {
+  $current = Invoke-Api -Path "/data"
+  $payload = New-Payload "2026-12-28T10:00:00.000Z" "Gangnam" | ConvertFrom-Json
+  $payload | Add-Member NoteProperty site @{siteNo = "0056"; name = "Gangnam"}
+  $other = New-Payload "2026-12-28T09:00:00.000Z" $guro | ConvertFrom-Json
+  $other | Add-Member NoteProperty guroIgnored @("0010:1:2")
+  $payload | Add-Member NoteProperty profiles @($other)
+  $latest = @{ movie = "Movie"; gift = "Poster"; format = "IMAX"; status = "available";
+    startDate = "2026-12-01"; endDate = "2026-12-31" }
+  $payload.items = @(@{} + $latest + @{ id = "gift"; visible = $true; days = @(1,2);
+    cgv = @{ key = "0056:1:2"; latest = $latest; locks = @("status") } })
+  $payload.items[0].status = "soldout"
+  $reply = Save-Data ($payload | ConvertTo-Json -Depth 12) $current.Body.revision
+  Assert-That ($reply.Status -eq 200) "a non-Guro board and inactive legacy Guro board save together"
+  $saved = Invoke-Api -Path "/data"
+  Assert-That ($saved.Body.data.items[0].cgv.key -eq "0056:1:2" -and
+    $saved.Body.data.profiles[0].guroIgnored[0] -eq "0010:1:2") "the same event has independent site keys"
+  $payload.items[0].cgv.key = "0010:1:2"
+  $reply = Save-Data ($payload | ConvertTo-Json -Depth 12) $saved.Body.revision
+  Assert-That ($reply.Status -eq 400) "a foreign site link is rejected"
+  $payload.items[0].cgv.key = "0056:1:2"
+  $other.guroIgnored = @("0056:1:2")
+  $reply = Save-Data ($payload | ConvertTo-Json -Depth 12) $saved.Body.revision
+  Assert-That ($reply.Status -eq 400) "a foreign exclusion on a saved board is rejected"
+  $other.guroIgnored = @()
+  $payload.profiles = @($other, $other)
+  $reply = Save-Data ($payload | ConvertTo-Json -Depth 12) $saved.Body.revision
+  Assert-That ($reply.Status -eq 400) "duplicate inactive boards are rejected"
+} finally { Stop-TestServer $siteServer }
+
 Write-Host "== reset refuses an unverified backup and restores its final snapshot =="
 $beforeReset = Invoke-Fixture @("inspect", $database)
 $beforeHash = (Get-FileHash -LiteralPath $database -Algorithm SHA256).Hash

@@ -1,8 +1,9 @@
+import { GURO, siteName, validSite } from "./site.js";
+
 // No arbitrary request URL, browser credentials, or local document leaves the PC.
 const BASE = "https://cgv.co.kr/api/v1/content/event/saprm/saprm/searchSaprmEvt";
 const statuses = new Map([["green", "available"], ["yellow", "depleting"], ["red", "low"], ["gray", "soldout"]]);
 const fallbackCache = new Map();
-const siteNo = "0010";
 
 function requireValid(condition) {
   if (!condition) throw new Error("schema");
@@ -33,7 +34,9 @@ function fields(event, product, status) {
   return { movie, gift, format, status, startDate, endDate };
 }
 
-export async function collect(request, signal, report, delay = 1350, productCache = fallbackCache) {
+export async function collect(request, signal, report, delay = 1350, productCache = fallbackCache, site = GURO) {
+  requireValid(validSite(site));
+  const { siteNo, name } = site;
   let calls = 0;
   async function get(route, params) {
     if (++calls > 150) throw new Error("limit");
@@ -69,7 +72,7 @@ export async function collect(request, signal, report, delay = 1350, productCach
   let done = 0, skipped = 0;
   for (const [saprmEvntNo, event] of events) {
     report({ kind: "progress", done, total });
-    const signature = JSON.stringify(event);
+    const signature = JSON.stringify([siteNo, event]);
     const cached = productCache.get(saprmEvntNo);
     let products;
     if (cached?.signature === signature && Date.now() < cached.until) {
@@ -90,7 +93,7 @@ export async function collect(request, signal, report, delay = 1350, productCach
       const sites = await get("TgtsiteList", { saprmEvntNo, spmtlNo });
       requireValid(Array.isArray(sites));
       const matches = sites.filter(s => s.coCd === "A420" && s.siteNo === siteNo && s.spmtlNo === spmtlNo);
-      const status = matches.length === 1 && matches[0].expoSiteNm === "구로" && statuses.get(matches[0].inventStatus);
+      const status = matches.length === 1 && siteName(matches[0].expoSiteNm) === siteName(name) && statuses.get(matches[0].inventStatus);
       if (!status) {
         skipped++;
         productCache.delete(saprmEvntNo);

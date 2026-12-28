@@ -45,3 +45,19 @@
   .guro button { padding-inline: 8px; }
   .guro-body { padding-inline: 14px; }
 }
+
+.site-picker { display: contents; }
+.site-menu {
+  flex: 1 0 100%; order: 1; min-width: 0; padding: 16px;
+  background: #f8f8f6; border: 1px solid var(--line); border-radius: 12px;
+  overflow-wrap: anywhere;
+}
+.guro-bar > .guro-actions { min-width: 0; max-width: 100%; }
+.guro .site-menu .guro-actions { margin-top: 12px; }
+.guro .site-menu input {
+  border: 1px solid #d9d6d2; background: white; border-radius: 9px; font-size: 13px;
+  height: 36px; min-width: 0; width: 240px; max-width: 100%; padding: 6px 10px;
+}
+.guro .site-menu select { min-width: 0; width: 210px; max-width: 100%; }
+.guro .site-menu [role=alert] { color: #a43417; }
+.guro-info { min-width: 0; overflow-wrap: anywhere; }

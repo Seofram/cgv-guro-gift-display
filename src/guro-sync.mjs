@@ -1,5 +1,6 @@
 import { DATA_LIMITS, validateAppData } from "./data-validation.mjs";
-import { isGuro, linkGift, mergeGuro, validSource } from "./guro.mjs";
+import { validBatch } from "./sites.mjs";
+import { linkGift, mergeGuro, validSource } from "./guro.mjs";
 import { getScheduleState, nextUpdatedAt } from "./schedule.mjs";
 
 const compact = text => text.normalize("NFC").replace(/\s+/gu, "").toUpperCase();
@@ -15,8 +16,7 @@ export function needsReview(items, latest) {
 
 export function applyGuroSync(current, rows, now = new Date()) {
   const unchanged = { data: current, added: 0, full: false };
-  if (!isGuro(current.settings.location) || !rows.length || !rows.every(validSource) ||
-      new Set(rows.map(row => row.key)).size !== rows.length) return unchanged;
+  if (!validBatch(current, rows, validSource)) return unchanged;
   const updated = mergeGuro(current, rows);
   if (current.guroAutoRegister !== true) return { ...unchanged, data: updated };
 

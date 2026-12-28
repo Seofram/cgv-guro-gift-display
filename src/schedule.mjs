@@ -101,7 +101,7 @@ export function normalizeAppData(data) {
     items,
     settings: {
       ...settings,
-      location: text(settings.location, "구로"),
+      location: text(settings.location, ""),
       title: text(settings.title, "경품 안내"),
       notices: Array.isArray(settings.notices)
         ? settings.notices.filter((/** @type {unknown} */ notice) => typeof notice === "string")

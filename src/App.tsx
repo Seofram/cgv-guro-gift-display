@@ -10,6 +10,7 @@ import {
 } from "react";
 import { DateRangeEditor } from "./DateRangeEditor";
 import { GuroSync, type Link } from "./GuroSync";
+import { activeSite, belongsToSite, profileId } from "./sites.mjs";
 import { setManualFields } from "./guro.mjs";
 import { UpdateCheck } from "./UpdateCheck";
 import {
@@ -56,7 +57,10 @@ type DisplaySettings = {
   rotateNotices: boolean;
 };
 
+export type Site = { siteNo: string; name: string };
 export type AppData = {
+  site?: Site;
+  profiles?: AppData[];
   guroAuto?: boolean;
   guroAutoRegister?: boolean;
   guroIgnored?: string[];
@@ -202,11 +206,11 @@ const SAMPLE_DATA: AppData = {
     },
   ],
   settings: {
-    location: "구로",
+    location: "",
     title: "경품 안내",
     notices: [
-      "당일 CGV 구로 관람 티켓에 한해 수령 가능합니다. 경품 수령 후 교환은 불가합니다.",
-      "예매 고객은 티켓 표기 시간 이후 6층 매점에서 경품 수령 가능합니다. (마지막 영화 포함)",
+      "당일 해당 지점 관람 티켓에 한해 수령 가능합니다. 경품 수령 후 교환은 불가합니다.",
+      "경품 수령 장소와 시간은 해당 행사 안내를 확인해 주세요.",
       "경품은 선착순 지급되며 실시간 소진 등의 사유로 안내된 전산 보유수량과 실제 재고에 차이가 있을 수 있습니다.",
     ],
     pageSeconds: 8,
@@ -215,6 +219,11 @@ const SAMPLE_DATA: AppData = {
   },
   updatedAt: new Date().toISOString(),
 };
+
+function emptyBoard(): AppData {
+  return { items: [], settings: { ...SAMPLE_DATA.settings, location: "", notices: [] },
+    updatedAt: new Date().toISOString() };
+}
 
 function cloneSample(): AppData {
   return JSON.parse(JSON.stringify(SAMPLE_DATA)) as AppData;
@@ -453,7 +462,7 @@ type SaveState = "saved" | "pending" | "failed" | "invalid";
 export default function Home() {
   const [{ view, monitor, kiosk }] = useState(readViewMode);
   const [doc, setDocState] = useState<Doc>(() => ({
-    data: cloneSample(),
+    data: emptyBoard(),
     base: 0,
   }));
   const [hydrated, setHydrated] = useState(false);
@@ -764,7 +773,7 @@ export default function Home() {
           commit({ data: outcome.data, base: outcome.revision });
         } else {
           shown.current = { instance: outcome.instance, revision: 0 };
-          commit({ data: { ...(localData ?? cloneSample()), items: [] }, base: 0 });
+          commit({ data: { ...(localData ?? emptyBoard()), items: [] }, base: 0 });
         }
         done();
         return;
@@ -845,7 +854,7 @@ export default function Home() {
         return;
       }
       const initial =
-        (outcome.reset ? null : (candidate?.data ?? localData)) ?? cloneSample();
+        (outcome.reset ? null : (candidate?.data ?? localData)) ?? emptyBoard();
       synced.current = null;
       commit({ data: initial, base: 0 });
       claimDraft();
@@ -953,12 +962,12 @@ export default function Home() {
     const readyTitle =
       view === "display"
         ? monitor
-          ? "CGV 구로 경품 모니터링"
-          : "CGV 구로 경품 전시 화면"
-        : "CGV 구로 경품 관리";
-    document.title = readyTitle;
+          ? "CGV 경품 모니터링"
+          : "CGV 경품 전시 화면"
+        : "CGV 경품 관리";
+    document.title = readyTitle + (doc.data.settings.location ? " · " + doc.data.settings.location : "");
     document.documentElement.dataset.appReady = "true";
-  }, [hydrated, view, monitor]);
+  }, [hydrated, view, monitor, doc.data.settings.location]);
 
   useEffect(() => {
     if (!hydrated || view !== "display") return;
@@ -1045,9 +1054,9 @@ export default function Home() {
   }
 
   return view === "display" ? (
-    <DisplayScreen data={doc.data} />
+    <DisplayScreen key={doc.data.site?.siteNo} data={doc.data} />
   ) : (
-    <AdminScreen
+    <AdminScreen key={doc.data.site?.siteNo}
       data={doc.data}
       setData={edit}
       saveState={saveState}
@@ -1084,7 +1093,8 @@ function describeDifferences(local: AppData, server: AppData) {
   const lines: string[] = [];
   if (!!local.guroAuto !== !!server.guroAuto || !!local.guroAutoRegister !== !!server.guroAutoRegister ||
       !sameAppData(local.guroIgnored, server.guroIgnored))
-    lines.push("구로 경품 연동 설정이 다릅니다.");
+    lines.push("CGV 경품 연동 설정이 다릅니다.");
+  if (!sameAppData(local.profiles, server.profiles)) lines.push("저장된 다른 지점의 데이터가 다릅니다.");
   for (const key of Object.keys(SETTING_LABELS) as (keyof DisplaySettings)[]) {
     if (!sameAppData(local.settings[key], server.settings[key])) {
       lines.push(`설정이 다름: ${SETTING_LABELS[key]}`);
@@ -1290,8 +1300,9 @@ function AdminScreen({
     monitorStatus?.backup && !monitorStatus.backup.ok
       ? (monitorStatus.backup.error?.message ?? "")
       : null;
+  const site = activeSite(data);
   const todayItems = data.items.filter(
-    (item) => item.visible && getScheduleState(item, now).active,
+    (item) => item.visible && belongsToSite(item, site) && getScheduleState(item, now).active,
   );
   const archivedIds = useMemo(() => new Set(
     data.items.filter(item => isArchived(item, now)).map(item => item.id),
@@ -1560,8 +1571,12 @@ function AdminScreen({
 
   const resetToSample = () => {
     const previous = data;
+    const defaults = cloneSample();
     const sample = {
-      ...cloneSample(),
+      ...defaults,
+      ...(previous.site && { site: previous.site }),
+      ...(previous.profiles && { profiles: previous.profiles }),
+      settings: { ...defaults.settings, location: previous.settings.location },
       updatedAt: nextUpdatedAt(previous.updatedAt),
     };
     // The replaced inventory stays under "보관된 버전" whatever happens next.
@@ -1780,7 +1795,7 @@ function AdminScreen({
         <div className="intro-card">
           <div>
             <p className="section-kicker">오늘의 운영 현황</p>
-            <h2>{data.settings.location} 지점 경품 안내</h2>
+            <h2>{data.settings.location || "CGV"} 경품 안내</h2>
             <p className="admin-today">
               오늘{" "}
               {new Intl.DateTimeFormat("ko-KR", {
@@ -1819,7 +1834,7 @@ function AdminScreen({
           </div>
         </div>
 
-        <GuroSync data={data} edit={setData} archivedIds={archivedIds} inArchive={inArchive}
+        <GuroSync key={data.site?.name ?? profileId(data)} data={data} edit={setData} archivedIds={archivedIds} inArchive={inArchive}
           blocked={!!conflict || !!validationError || saveState !== "saved"} />
 
         <section className="panel">
@@ -1834,6 +1849,9 @@ function AdminScreen({
               <span>지점명</span>
               <input
                 value={data.settings.location}
+                placeholder="연동할 지점을 선택하세요"
+                readOnly={!!data.site || !!data.profiles || data.items.some(i => i.cgv)}
+                title="연동 지점은 위의 지점 선택에서 변경하세요."
                 onChange={(event) =>
                   updateSettings("location", event.target.value)
                 }
@@ -2545,8 +2563,9 @@ function DisplayScreen({ data }: { data: AppData }) {
   }, []);
 
   const pages = useMemo(() => {
+    const site = activeSite(data);
     const valid = data.items.filter(
-      (item) => item.visible && getScheduleState(item, now).active &&
+      (item) => item.visible && belongsToSite(item, site) && getScheduleState(item, now).active &&
         (data.settings.showSoldout || item.status !== "soldout"),
     );
     return buildDisplayPages(paginateGroups(groupItems(valid), 8), data.settings.notices, data.settings.rotateNotices, noticeFits);
