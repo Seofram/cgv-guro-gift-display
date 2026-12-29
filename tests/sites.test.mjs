@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { collect } from "../extension/catalog.js";
-import { GURO, validSite } from "../extension/site.js";
+import { GURO, validSite } from "../src/site.js";
 import { directory } from "../src/site-directory.mjs";
 import { activeSite, siteCode, switchSite } from "../src/sites.mjs";
 import { applyGuroSync } from "../src/guro-sync.mjs";
@@ -70,30 +69,4 @@ test("invalid active or inactive boards cannot be saved", () => {
     {profiles:[{...original,guroIgnored:["0056:1:2"]}]}]) {
     assert.ok(validateAppData({...board,...changes}));
   }
-});
-
-test("catalog uses only the requested site, even for the same event and item", async () => {
-  const cache = new Map();
-  const lookup = (site, name = gangnam.name) => collect(async url => {
-    const {pathname, searchParams} = new URL(url);
-    const coCd = "A420";
-    let data;
-    if (pathname.endsWith("ListForPage")) {
-      assert.equal(searchParams.get("siteNo"), site.siteNo);
-      data = { totalCount:1, list:[{coCd, saprmEvntNo:"1", evntOnlnExpoNm:"[영화] 포스터",
-        evntStartYmd:"20261220", evntEndYmd:"20261231"}] };
-    } else if (pathname.endsWith("ProdList")) {
-      data = [{coCd, spmtlNo:"2", onlnExpoNm:"포스터"}];
-    } else {
-      data = [{coCd, siteNo:"0010", spmtlNo:"2", expoSiteNm:"구로", inventStatus:"green"},
-        {coCd, siteNo:"0056", spmtlNo:"2", expoSiteNm:name, inventStatus:"gray"}];
-    }
-    return Response.json({ statusCode:0, data });
-  }, new AbortController().signal, () => {}, 0, cache, site);
-  assert.deepEqual((await lookup(GURO)).rows, [source]);
-  const result = await lookup(gangnam);
-  assert.equal(result.rows[0].key, "0056:1:2");
-  assert.equal(result.rows[0].latest.status, "soldout");
-  await assert.rejects(lookup(gangnam, "구로"), /missing/);
-  await assert.rejects(lookup({siteNo:"00",name:"강남"}), /schema/);
 });

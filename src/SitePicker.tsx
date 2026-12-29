@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { AppData, Site } from "./App";
-import { siteName, validSite, GURO } from "../extension/site.js";
+import { siteName, validSite, GURO } from "./site.js";
 import { directory } from "./site-directory.mjs";
 import { activeSite, matchesLocation, profileId, siteCode, switchSite } from "./sites.mjs";
 import { validateAppData } from "./data-validation.mjs";

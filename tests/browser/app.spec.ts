@@ -257,7 +257,7 @@ test("legacy localStorage fallback and active drafts survive unrelated synchroni
 
 for (const [response, status] of [
   [{ tag_name: "v1.9.0" }, "업데이트 가능 · v1.9.0"],
-  [{ tag_name: "v1.8.1" }, "최신 버전입니다"],
+  [{ tag_name: "v1.8.2" }, "최신 버전입니다"],
   [{ tag_name: "v1.5.0" }, "최신 버전입니다"],
   [{}, null],
   [null, null],
@@ -269,12 +269,12 @@ for (const [response, status] of [
       return response === null ? route.abort() : route.fulfill({ json: response });
     });
     await boot(page);
-    await expect(page.locator(".update-check")).toContainText("현재 버전 1.8.1");
+    await expect(page.locator(".update-check")).toContainText("현재 버전 1.8.2");
     const retry = page.getByRole("button", { name: "업데이트 확인", exact: true });
     await expect(retry).toBeEnabled();
     expect(checks).toBe(1);
     if (status) await expect(page.locator(".update-check")).toContainText(status);
-    else await expect(page.locator(".update-check")).toHaveText("현재 버전 1.8.1업데이트 확인");
+    else await expect(page.locator(".update-check")).toHaveText("현재 버전 1.8.2업데이트 확인");
     await page.getByRole("button", { name: "+ 항목 추가", exact: true }).click();
     await expect(page.locator(".movie-input")).toHaveCount(2);
     expect(checks).toBe(1);
@@ -294,7 +294,7 @@ test("automatic failure is silent and manual refresh discovers a release", async
   await boot(page);
   const retry = page.getByRole("button", { name: "업데이트 확인", exact: true });
   await expect(retry).toBeEnabled();
-  await expect(page.locator(".update-check")).toHaveText("현재 버전 1.8.1업데이트 확인");
+  await expect(page.locator(".update-check")).toHaveText("현재 버전 1.8.2업데이트 확인");
   await retry.click();
   await expect(page.locator(".update-check")).toContainText("업데이트 가능 · v1.9.0");
   expect(checks).toBe(2);
@@ -308,7 +308,7 @@ test("pending startup check does not block inventory and times out silently", as
   await expect(page.locator(".movie-input")).toHaveCount(2);
   await page.clock.fastForward(3500);
   await expect(page.getByRole("button", { name: "업데이트 확인", exact: true })).toBeEnabled();
-  await expect(page.locator(".update-check")).toHaveText("현재 버전 1.8.1업데이트 확인");
+  await expect(page.locator(".update-check")).toHaveText("현재 버전 1.8.2업데이트 확인");
 });
 
 test("display startup never checks releases", async ({ page }) => {
@@ -1192,8 +1192,8 @@ test("Guro links an existing row, preserves manual differences and can detach", 
   expect(saved().items[0].gift).toBe("경품 0");
 });
 
-test("Guro never contacts a different branch and handles missing WebView2", async ({ page }) => {
-  await page.route("**/catalog", route => route.fulfill({ json: {kind:"error",reason:"webview"} }));
+test("Guro never contacts a different branch and preserves inventory on a failed stock request", async ({ page }) => {
+  await page.route("**/catalog", route => route.fulfill({ json: {kind:"error",reason:"http-429",stage:"TgtsiteList"} }));
   const saved = await boot(page);
   const location = page.getByLabel("지점명", {exact:true});
   const fetchButton = page.getByRole("button",{name:"지금 조회",exact:true});
@@ -1201,7 +1201,7 @@ test("Guro never contacts a different branch and handles missing WebView2", asyn
   await expect(fetchButton).toBeDisabled();
   await location.fill("CGV 구로점");
   await fetchButton.click();
-  await expect(page.locator(".guro-warning")).toContainText("WebView2");
+  await expect(page.locator(".guro-warning")).toContainText("지점 재고 · CGV 요청 한도에 도달했습니다 (429)");
   expect(saved().items).toHaveLength(1);
   await expect(page.locator(".movie-input")).toBeEditable();
 });

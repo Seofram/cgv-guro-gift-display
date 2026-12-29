@@ -32,7 +32,7 @@ if ($Supervise) {
 }
 
 $script:StartedAt = [Diagnostics.Stopwatch]::StartNew()
-$script:Version = "1.8.1"
+$script:Version = "1.8.2"
 $script:WebRoot = Join-Path (Split-Path $PSScriptRoot -Parent) "web"
 $script:RuntimeDirectory = Join-Path $env:LOCALAPPDATA "CGVGiftDisplay"
 $script:DatabasePath = Join-Path $script:RuntimeDirectory "inventory.db"
@@ -770,7 +770,7 @@ function Get-RequestRejection {
   return $null
 }
 
-# One lookup at a time, in an STA runspace. Never block heartbeats,
+# One lookup at a time, in a separate runspace. Never block heartbeats,
 # revision checks or writes while waiting for the remote inventory.
 $script:CatalogJob = $null
 function Invoke-CgvCatalog {
@@ -791,7 +791,7 @@ function Invoke-CgvCatalog {
     if ($job.Async.IsCompleted -and $message -match '"kind"\s*:\s*"progress"') {
       $message = $job.State.Message
       if ($message -match '"kind"\s*:\s*"progress"') {
-        Write-JsonResponse $Stream 500 @{ kind = "error"; reason = "webview" }
+        Write-JsonResponse $Stream 500 @{ kind = "error"; reason = "worker"; stage = "startup" }
         return
       }
     }
@@ -807,8 +807,7 @@ function Invoke-CgvCatalog {
     Write-JsonResponse $Stream 409 @{ kind = "error"; reason = "busy" }
     return
   }
-  # Resolve against the committed selection. Never accept a URL, script or
-  # extension path from a browser. Pre-1.8 links are restricted to Guro.
+  # Only the committed site is passed to the worker. Pre-1.8 links are restricted to Guro.
   $requestSite = [Text.Encoding]::UTF8.GetString($Request.Body) | ConvertFrom-Json
   $payload = Read-CgvData -DatabasePath $script:DatabasePath
   $site = $null
@@ -824,15 +823,14 @@ function Invoke-CgvCatalog {
     Write-JsonResponse $Stream 409 @{ kind = "error"; reason = "stale" }
     return
   }
-  $products = "[]"
+  $products = @{}
   if ($job) {
     if ($job.SiteNo -ceq $site.siteNo -and $job.State.Products) { $products = $job.State.Products }
     $job.Shell.Dispose()
     $job.Space.Dispose()
     $script:CatalogJob = $null
   }
-  $selection = ConvertTo-Json @{ siteNo = $site.siteNo; name = $site.name } -Compress
-  $json = '{"site":' + $selection + ',"products":' + $products + '}'
+  $selection = @{ siteNo = $site.siteNo; name = $site.name }
   $state = [hashtable]::Synchronized(@{
     Message = '{"kind":"progress","done":0}'
     Lease = [Diagnostics.Stopwatch]::StartNew()
@@ -840,12 +838,10 @@ function Invoke-CgvCatalog {
   $space = [RunspaceFactory]::CreateRunspace()
   $shell = [PowerShell]::Create()
   try {
-    $space.ApartmentState = "STA"
     $space.ThreadOptions = "ReuseThread"
     $space.Open()
     $shell.Runspace = $space
-    $root = Split-Path $PSScriptRoot -Parent
-    [void]$shell.AddCommand((Join-Path $PSScriptRoot "catalog-worker.ps1")).AddArgument($state).AddArgument($root).AddArgument($script:RuntimeDirectory).AddArgument($json)
+    [void]$shell.AddCommand((Join-Path $PSScriptRoot "catalog-worker.ps1")).AddArgument($state).AddArgument($script:RuntimeDirectory).AddArgument($selection).AddArgument($products)
     $script:CatalogJob = @{
       Id = $id; SiteNo = $site.siteNo; State = $state
       Space = $space; Shell = $shell; Async = $shell.BeginInvoke()
@@ -853,7 +849,7 @@ function Invoke-CgvCatalog {
   } catch {
     $shell.Dispose()
     $space.Dispose()
-    Write-JsonResponse $Stream 500 @{ kind = "error"; reason = "webview" }
+    Write-JsonResponse $Stream 500 @{ kind = "error"; reason = "worker"; stage = "startup" }
     return
   }
   Write-JsonResponse $Stream 200 @{ kind = "progress"; done = 0 }

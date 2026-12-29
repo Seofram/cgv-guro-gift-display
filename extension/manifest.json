@@ -1,7 +1,0 @@
-{
-  "manifest_version": 3,
-  "name": "CGV 지점별 경품 연동",
-  "version": "1.8.1",
-  "description": "전용 WebView2에서 선택한 지점의 경품 목록과 재고만 읽습니다.",
-  "host_permissions": ["https://cgv.co.kr/*"]
-}

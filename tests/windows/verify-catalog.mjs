@@ -1,5 +1,6 @@
-// A copy with an offline CGV fixture and its own port, WebView2 profile and database.
+// A copy with an offline CGV fixture and its own port and database.
 import { chromium, expect } from "@playwright/test";
+import { createServer } from "node:http";
 import { spawn } from "node:child_process";
 import { cpSync, mkdtempSync, readFileSync, writeFileSync, existsSync } from "node:fs";
 import { once } from "node:events";
@@ -14,12 +15,8 @@ cpSync(process.argv[2], app, { recursive:true });
 const script = join(app,"scripts","local-server.ps1");
 writeFileSync(script,readFileSync(script,"utf8").replaceAll("3210","14220"));
 const api = "http://127.0.0.1:14220";
-const module = join(app, "extension", "lookup.js");
-const code = readFileSync(module, "utf8");
-assert.match(code,/collect\(fetch,/);
-writeFileSync(module, code.replace("collect(fetch,", "collect(fixture,") + `
-async function fixture(url) {
-  const {pathname,searchParams} = new URL(url);
+const fixture = createServer((req,res) => {
+  const {pathname,searchParams} = new URL(req.url,api);
   const coCd = "A420";
   let data;
   if (pathname.endsWith("ListForPage")) {
@@ -32,9 +29,16 @@ async function fixture(url) {
     data = [{ coCd, siteNo:"0010", expoSiteNm:"구로", spmtlNo:"2", inventStatus:"green" },
       { coCd, siteNo:"0056", expoSiteNm:"강남", spmtlNo:"2", inventStatus:"red" }];
   }
-  return Response.json({statusCode:0, data});
-}
-`);
+  res.writeHead(200, {"Content-Type":"application/json"});
+  res.end(JSON.stringify({statusCode:0, data}));
+});
+fixture.listen(0,"127.0.0.1");
+await once(fixture,"listening");
+fixture.unref();
+const worker = join(app, "scripts", "catalog-worker.ps1");
+const code = readFileSync(worker,"utf8");
+assert.ok(code.includes("https://cgv.co.kr/"));
+writeFileSync(worker,code.replace("https://cgv.co.kr/", "http://127.0.0.1:" + fixture.address().port + "/"));
 const read = async () => (await (await fetch(api+"/data")).json()).data;
 const seed = { settings:{location:"구로",title:"경품 안내",notices:[],showSoldout:true,pageSeconds:8},
   items:[], guroAuto:true, guroAutoRegister:true, updatedAt:new Date().toISOString() };
@@ -57,7 +61,9 @@ for (let run=0;run<2;run++) {
     }
     browser = await chromium.launchPersistentContext(join(root,"admin"),{channel:"msedge",headless:true});
     await browser.route("https://**/*", r=>r.abort());
+    // A restored tab can win the cross-window lookup lock when the test clock advances.
     const page = await browser.newPage();
+    for (const previous of browser.pages()) if (previous !== page) await previous.close();
     await page.addInitScript(() => localStorage.setItem("guro-sync-stop-v1","1"));
     if (run) await page.clock.install({time:new Date(Date.now()+610000)});
     const calls=[];
@@ -93,7 +99,7 @@ for (let run=0;run<2;run++) {
       assert.equal(board.items[0].cgv.key,"0056:1:2");
       assert.equal(board.profiles[0].items[0].status,"soldout");
     }
-    console.log("WebView2 offline lookups passed, server run",run+1,calls.map(r=>r.calls));
+    console.log("HTTP offline lookups passed, server run",run+1,calls.map(r=>r.calls));
   } finally {
     if(browser)await browser.close();
     if(proc.exitCode===null){const closed=once(proc,"exit");proc.kill();await closed;}

@@ -16,7 +16,7 @@ type Source = { key: string; latest: Pick<GiftItem, Field> };
 export type Link = Source & { locks: Field[] };
 type Result = { rows: Source[]; skipped: number; calls: number };
 type Props = { data: AppData; edit: (update: (current: AppData) => AppData) => void; blocked: boolean; archivedIds: Set<string>; inArchive: boolean };
-// A legacy Edge-extension failure must not permanently pause the new host.
+// Preserve existing pauses (including 403/429) until a successful manual retry.
 const STOP = "cgv-webview-stop-v1";
 function read(key: string) {
   try { return Number(localStorage.getItem(key)) || 0; } catch { return 0; }
@@ -37,7 +37,7 @@ async function requestCatalog(site: Site, progress: (message: string) => void): 
     });
     if (!response.headers.get("content-type")?.includes("application/json")) throw new Error("controller");
     const message = await response.json();
-    if (message.kind === "error") throw new Error(message.reason);
+    if (message.kind === "error") throw new CatalogError(message.reason, message.stage);
     if (!response.ok) throw new Error("controller");
     if (message.kind === "progress") {
       progress(message.total ? "재고 조회 중 · " + message.done + " / " + message.total : "목록 조회 중…");
@@ -54,8 +54,20 @@ async function requestCatalog(site: Site, progress: (message: string) => void): 
   throw new Error("timeout");
 }
 
+class CatalogError extends Error {
+  readonly step: string;
+  constructor(reason: string, stage?: string) {
+    super(reason);
+    const steps = new Map([["startup", "조회 준비"], ["ListForPage", "행사 목록"],
+      ["ProdList", "상품 정보"], ["TgtsiteList", "지점 재고"]]);
+    this.step = stage && steps.has(stage) ? steps.get(stage) + " · " : "";
+  }
+}
+
 const errors: Record<string, string> = {
-  webview: "조회 모듈을 시작할 수 없습니다. WebView2 런타임과 패키지의 webview2·extension 폴더를 확인하세요.",
+  worker: "조회 모듈을 실행할 수 없습니다. scripts 폴더를 포함해 새 ZIP을 모두 풀고 다시 실행하세요.",
+  webview: "이전 서버가 실행 중입니다. 관리 창을 닫고 새 폴더의 start-local.bat을 실행하세요.",
+  tls: "CGV 보안 연결에 실패했습니다. PC 시각과 인증서 설정을 확인하세요.",
   controller: "조회 서버에 연결할 수 없습니다. 새 버전의 start-local.bat을 실행하세요.",
   stale: "저장된 지점이나 서버가 변경되었습니다. 지점을 확인한 뒤 다시 조회하세요.",
   network: "CGV 서버에 연결할 수 없습니다. 인터넷 연결을 확인하세요.",
@@ -174,11 +186,14 @@ export function GuroSync(props: Props) {
         setSnapshot(undefined);
         const reason = e instanceof TypeError ? "controller" :
           (e as Error).name === "TimeoutError" ? "timeout" : (e as Error).message;
-        if (["webview", "http-403", "http-429"].includes(reason)) {
+        if (["worker", "webview", "http-403", "http-429"].includes(reason)) {
           write(STOP, 1);
           setPaused(true);
         }
-        setError((Object.hasOwn(errors, reason) ? errors[reason] : "CGV 조회에 실패했습니다.") + " 기존 값은 유지됩니다.");
+        const prefix = e instanceof CatalogError ? e.step : "";
+        const description = Object.hasOwn(errors, reason) ? errors[reason] :
+          /^http-\d{3}$/.test(reason) ? "CGV 응답 오류 (HTTP " + reason.slice(5) + ")." : "CGV 조회에 실패했습니다.";
+        setError(prefix + description + " 기존 값은 유지됩니다.");
       } finally {
         setProgress("");
         running.current = false;

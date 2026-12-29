@@ -1,4 +1,4 @@
-import { GURO, siteName, validSite } from "../extension/site.js";
+import { GURO, siteName, validSite } from "./site.js";
 import { nextUpdatedAt } from "./schedule.mjs";
 
 export function siteCode(input) {

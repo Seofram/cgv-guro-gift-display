@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { collect } from "../extension/catalog.js";
 import { applyGuroSync } from "../src/guro-sync.mjs";
 import { isArchived } from "../src/schedule.mjs";
 import { validateAppData } from "../src/data-validation.mjs";
@@ -44,63 +43,6 @@ test("preserve legacy fields during linking and reject bad batches",()=>{
  assert.equal(scheduleDue(600000,1),false);
  assert.equal(scheduleDue(600001,1),true);
 });
-function stub(count, status="green") {
-  const calls=[];
-  const request=async (url,opts)=>{
-    assert.equal(opts.credentials,"omit");
-    const {pathname,searchParams:q}=new URL(url);
-    calls.push(pathname);
-    const ev=q.get("saprmEvntNo");
-    const no=q.get("spmtlNo");
-    let data;
-    if(pathname.endsWith("ListForPage")){
-      assert.equal(q.get("siteNo"),"0010");
-      const first=Number(q.get("startRow"));
-      data={totalCount:count,list:Array.from({length:Math.min(10,count-first)},(_,i)=>({
-        coCd:"A420",saprmEvntNo:String(first+i+1),evntOnlnExpoNm:"[테스트] TTT",
-        evntStartYmd:"20261225",evntEndYmd:"20270103"}))};
-    } else if(pathname.endsWith("ProdList")){
-      data=[{coCd:"A420",spmtlNo:ev+"234567890123456",onlnExpoNm:"[테스트] TTT"}];
-      if(ev==="2")data.push({coCd:"A420",spmtlNo:"99",onlnExpoNm:"[테스트] SCREENX 포스터"});
-    } else {
-      const guro={coCd:"A420",siteNo:"0010",expoSiteNm:"구로",spmtlNo:no,inventStatus:status};
-      data=[{...guro,siteNo:"0002",inventStatus:"gray"},guro];
-      if(status==="duplicate")data.push(guro);
-    }
-    return Response.json({statusCode:0,data});
-  };
-  return {run:(cache)=>collect(request,new AbortController().signal,()=>{},0,cache),calls};
-}
-test("pages, multiple products, cache with fresh inventory and conservative errors",async()=>{
- const a=stub(11);
- const first=await a.run();
- assert.equal(first.calls,25);
- assert.equal(first.rows.length,12);
- assert.deepEqual(first.rows[0],source);
- assert.equal(first.rows[2].latest.format,"SCREENX");
- const again=await stub(11,"yellow").run();
- assert.equal(again.calls,14);
- assert.equal(again.rows[0].latest.status,"depleting");
- const red=await stub(1,"red").run();
- assert.equal(red.rows[0].latest.status,"low");
- assert.ok(validSource(red.rows[0]));
- await assert.rejects(stub(0).run(),/empty/);
- await assert.rejects(stub(1,"other").run(),/missing/);
- await assert.rejects(stub(1,"duplicate").run(),/missing/);
- for (const status of [403,429,500]) await assert.rejects(collect(async()=>new Response("",{status}),new AbortController().signal,()=>{},0),new RegExp("http-"+status));
-});
-
-test("worker restart reuses session metadata but does not reuse stock",async()=>{
-  const cache=new Map();
-  await stub(1,"green").run(cache);
-  const session=new Map(JSON.parse(JSON.stringify([...cache])));
-  const result=await stub(1,"gray").run(session);
-  assert.equal(result.calls,2);
-  assert.equal(result.rows[0].latest.status,"soldout");
-  session.get("1").until=0;
-  assert.equal((await stub(1,"green").run(session)).calls,3);
-});
-
 test("an old blank format defaults to 전체 on import, refresh and release without overriding a manual format", () => {
   const empty = {key, latest: {...latest, format:"   "}};
   assert.equal(linkGift(empty).format, "전체");

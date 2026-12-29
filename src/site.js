@@ -1,4 +1,3 @@
-// Shared by the admin bundle and the Edge service worker.
 export const GURO = Object.freeze({ siteNo: "0010", name: "구로" });
 export const siteName = value => typeof value === "string"
   ? value.normalize("NFC").replace(/\s+/gu, "").replace(/^CGV/i, "").toUpperCase() : "";

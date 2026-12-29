@@ -17,7 +17,7 @@ test("uses a PowerShell server without unsigned executables or Node", async () =
     ]);
 
   const packageJson = JSON.parse(packageSource);
-  assert.equal(packageJson.version, "1.8.1");
+  assert.equal(packageJson.version, "1.8.2");
   const lock = JSON.parse(await readFile(new URL("../package-lock.json", import.meta.url), "utf8"));
   assert.equal(lock.version, packageJson.version);
   assert.equal(lock.packages[""].version, packageJson.version);
@@ -106,11 +106,10 @@ test("supports Edge and Chrome through one editable settings file", async () => 
   assert.match(adminScript, /Get-CgvBrowser/);
   assert.doesNotMatch(adminScript, /--load-extension/);
   const worker = await readFile(new URL("../scripts/catalog-worker.ps1", import.meta.url), "utf8");
-  assert.match(worker, /AddBrowserExtensionAsync/);
-  assert.match(worker, /catalog-webview2/);
-  const manifest = JSON.parse(await readFile(new URL("../extension/manifest.json", import.meta.url), "utf8"));
-  assert.deepEqual(manifest.host_permissions, ["https://cgv.co.kr/*"]);
-  assert.equal(manifest.content_scripts, undefined);
+  assert.match(worker, /HttpClientHandler/);
+  assert.match(worker, /AllowAutoRedirect = \$false/);
+  assert.match(worker, /UseCookies = \$false/);
+  assert.doesNotMatch(worker, /WebView2|BrowserExtension/);
   assert.match(displayScript, /Get-CgvBrowser/);
   assert.match(displayScript, /\?view=display/);
   assert.match(displayScript, /--kiosk/);

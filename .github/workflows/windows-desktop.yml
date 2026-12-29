@@ -42,7 +42,6 @@ jobs:
           $packageDirectory = Join-Path $env:RUNNER_TEMP "cgv-guro-gift-display"
           New-Item -ItemType Directory -Path $packageDirectory -Force | Out-Null
           New-Item -ItemType Directory -Path (Join-Path $packageDirectory "scripts") -Force | Out-Null
-          Copy-Item "extension" (Join-Path $packageDirectory "extension") -Recurse
           Copy-Item "server-dist" (Join-Path $packageDirectory "web") -Recurse
           Copy-Item @(
             "browser-settings.json", "start-local.bat", "reset-data.bat",
@@ -57,7 +56,6 @@ jobs:
             "scripts/clean-uninstall.ps1"
           ) (Join-Path $packageDirectory "scripts")
 
-          & .\scripts\package-webview2.ps1 -PackageDirectory $packageDirectory
           Get-ChildItem $packageDirectory -Recurse -Filter *.ps1 | ForEach-Object {
             $content = [IO.File]::ReadAllText($_.FullName, [Text.Encoding]::UTF8)
             [IO.File]::WriteAllText(
@@ -129,7 +127,11 @@ jobs:
           "- Runtime checks passed: **$($result.Checks)**" >> $env:GITHUB_STEP_SUMMARY
           "- Runtime: **Windows PowerShell 5.1**" >> $env:GITHUB_STEP_SUMMARY
 
-      - name: Verify offline WebView2 catalog across two app launches
+      - name: Check catalog parsing and error handling
+        shell: powershell
+        run: .\tests\windows\catalog-worker.test.ps1
+
+      - name: Verify offline HTTP catalog across two app launches
         run: node tests/windows/verify-catalog.mjs "${{ steps.package.outputs.directory }}"
 
       - uses: actions/upload-artifact@v4

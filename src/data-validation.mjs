@@ -1,5 +1,5 @@
 // Mirrors Get-AppDataProblem in local-server.ps1; the server remains final authority.
-import { validSite } from "../extension/site.js";
+import { validSite } from "./site.js";
 import { profileId } from "./sites.mjs";
 import { validLink, validPrefs } from "./guro.mjs";
 export const DATA_LIMITS = Object.freeze({ items: 500, id: 100, text: 2000,
