@@ -2,7 +2,10 @@
 
 ## 준비와 실행
 
-1. Windows x64 ZIP을 원하는 폴더에 완전히 압축 해제합니다.
+1. Windows 실행용 `cgv-guro-gift-display-windows-x64-v버전.zip`을 새 폴더에 모두 풉니다.
+   GitHub Actions에서 받은 ZIP 안에 ZIP이 하나 더 있으면 안쪽 ZIP도 풀어 주세요.
+   `start-local.bat` 옆에 `scripts`와 `web` 폴더가 있고 `web` 안에 `index.html`이 있는지 확인하세요.
+   GitHub의 **Code → Download ZIP**과 **Source code**는 개발용입니다.
 2. PC에 Microsoft Edge 또는 Google Chrome이 설치되어 있는지 확인합니다.
 3. 처음에는 **start-local.bat**을 더블클릭합니다. 같은 폴더에 CGV 로고가 있는 **CGV 경품 관리** 바로가기가 생성됩니다.
    다음부터는 이 바로가기로 실행할 수 있습니다. 폴더를 옮긴 경우 새 위치에서 start-local.bat을 다시 실행하세요.

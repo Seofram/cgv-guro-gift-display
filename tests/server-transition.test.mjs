@@ -55,6 +55,10 @@ test("uses a PowerShell server without unsigned executables or Node", async () =
     ["start-server", "open-admin", "display-window", "server-process"].map((name) =>
       readFile(new URL(`../scripts/${name}.ps1`, import.meta.url), "utf8")),
   );
+  // Source downloads must show readable instructions even before CI adds BOMs.
+  assert.equal(startScript.charCodeAt(0), 0xfeff);
+  assert.match(startScript, /Windows 실행용 ZIP/);
+  assert.match(startScript, /web\/index\.html[\s\S]*Test-Path -LiteralPath \$webEntry[\s\S]*Invoke-RestMethod/);
   assert.match(startScript, /"-Supervise"/);
   assert.match(processScript, /-Supervise/);
   // Profile paths may contain spaces; PowerShell 5.1 does not quote arguments.

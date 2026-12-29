@@ -1,10 +1,18 @@
-$ErrorActionPreference = "Stop"
+﻿$ErrorActionPreference = "Stop"
 $installDirectory = Split-Path $PSScriptRoot -Parent
 $serverScript = Join-Path $PSScriptRoot "local-server.ps1"
 $healthUrl = "http://127.0.0.1:3210/health"
 . (Join-Path $PSScriptRoot "server-process.ps1")
 
 try {
+  # Stop before contacting or replacing an existing server if this is a source ZIP.
+  $webEntry = Join-Path $installDirectory "web/index.html"
+  if (-not (Test-Path -LiteralPath $webEntry -PathType Leaf)) {
+    if (Test-Path -LiteralPath (Join-Path $installDirectory "package.json") -PathType Leaf) {
+      throw "개발용 소스 폴더입니다. Windows 실행용 ZIP을 새 폴더에 모두 풀고 그 안의 start-local.bat을 실행하세요."
+    }
+    throw "web 폴더에 index.html이 없습니다. Windows 실행용 ZIP을 새 폴더에 모두 풀고 다시 실행하세요."
+  }
   $healthy = $false
   try {
     $result = Invoke-RestMethod -Uri $healthUrl -TimeoutSec 1
